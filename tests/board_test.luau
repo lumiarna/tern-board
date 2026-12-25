@@ -1100,6 +1100,19 @@ test("AI prioritize parses JSON, applies via batch_mutate_cards_direct, and sing
 	equal(perr, nil, "parse_response err")
 	assert(parsed ~= nil and #parsed.items == 1 and parsed.items[1].id_key == "a2", "unknown ID ignored and A2 parsed")
 
+	local num_proj = board_model.project(
+		parse_note_to_src_map("- [ ] 纯数字任务 🆔 12\n"),
+		board_model.default_layout(),
+		{ today = "2026-12-18", view = "priority", slice = "all", search = "", hide_future_start = true }
+	)
+	local parsed_num, perr_num = board_ai.parse_response(
+		'{"items":[{"id":12,"priority":"2","reason":"纯数字 ID 兼容 number"}]}',
+		{ assert(num_proj.cards_by_key["12"]) },
+		tern.json.decode
+	)
+	equal(perr_num, nil, "parse_response numeric id err")
+	assert(parsed_num ~= nil and #parsed_num.items == 1 and parsed_num.items[1].id_key == "12", "JSON number id 12 parsed")
+
 	local dir = "/tmp/tern-org-ai-direct"
 	local note = table.concat({
 		"- [ ] 待排期任务一 🆔 A1",

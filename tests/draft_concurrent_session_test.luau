@@ -70,6 +70,16 @@ test("omp.find_new_session_file respects allow_fallback=false and only returns m
 		equal(marker_found.session_id, sid_with_marker, "matched session carrying task marker")
 		equal(marker_found.matched_by_marker, true, "matched_by_marker is true")
 	end
+
+	-- Numeric task ID "1" MUST NOT false-match a session whose marker is "🆔 10"
+	local sid_num10 = "01a296fe-46d9-721d-9e4e-fb7e5b39ac33"
+	local fname_num10 = "2026-12-21T05-08-00-000Z_" .. sid_num10 .. ".jsonl"
+	contents[sdir .. "/" .. fname_num10] = '{"type":"session","id":"'
+		.. sid_num10
+		.. '"}\n{"type":"message","text":"🆔 10"}\n'
+	table.insert(files, fname_num10)
+	local no_prefix_false_match = omp.find_new_session_file(sdir, {}, "1", fs_list, fs_read, tern.json.decode, false)
+	equal(no_prefix_false_match, nil, "numeric task ID '1' must not match '🆔 10'")
 end)
 
 test("task_body.replace_session_link_id supports overwrite_title for misbound session correction", function()

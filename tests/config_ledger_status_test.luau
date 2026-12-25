@@ -333,18 +333,18 @@ test("id_allocator 与 store 支持全局单调 ID 分配、.corrupt 隔离与�
 	local prev_storage = id_allocator.get_storage()
 	id_allocator.set_storage(store.create_id_allocator_storage())
 	local ok_alloc, alloc_err = pcall(function()
-		local used: { [string]: boolean } = { ["a1"] = true, ["a2"] = true }
+		local used: { [string]: boolean } = { ["1"] = true, ["2"] = true }
 		local id1, key1 = id_allocator.allocate_global_id(used, "/data", ops)
-		equal(id1, "A3", "skipped A1 and A2 -> allocated A3")
-		equal(key1, "a3", "key is a3")
+		equal(id1, "3", "skipped 1 and 2 -> allocated 3")
+		equal(key1, "3", "key is 3")
 		equal(id_allocator.read_global_next_id("/data", ops), 4, "global next-id persisted as 4")
 		equal(files["/data/next-id"], "4\n", "next-id file content is '4\\n'")
 
-		-- 连续分配单调递增并跳过新占用的 A4
-		used["a4"] = true
+		-- 连续分配单调递增并跳过新占用的 4
+		used["4"] = true
 		local id2, key2 = id_allocator.allocate_global_id(used, "/data", ops)
-		equal(id2, "A5", "skipped A4 -> allocated A5")
-		equal(key2, "a5", "key is a5")
+		equal(id2, "5", "skipped 4 -> allocated 5")
+		equal(key2, "5", "key is 5")
 		equal(id_allocator.read_global_next_id("/data", ops), 6, "global next-id persisted as 6")
 	end)
 	id_allocator.set_storage(prev_storage)

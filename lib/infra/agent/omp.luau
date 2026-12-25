@@ -434,6 +434,26 @@ function omp.find_new_session_file(
 	table.sort(candidates)
 	local fallback: OmpSessionInfo? = nil
 	local marker = if task_id and task_id ~= "" then const.ID_EMOJI .. " " .. task_id else nil
+	local function has_exact_marker(text_head: string, pat: string): boolean
+		local init = 1
+		local head_len = #text_head
+		while init <= head_len do
+			local s, e = text_head:find(pat, init, true)
+			if not s or not e then
+				return false
+			end
+			local next_pos = e + 1
+			if next_pos > head_len then
+				return true
+			end
+			local next_ch = text_head:sub(next_pos, next_pos)
+			if next_ch:match("^[A-Za-z0-9_%-]$") == nil then
+				return true
+			end
+			init = s + 1
+		end
+		return false
+	end
 
 	for i = #candidates, 1, -1 do
 		local name = candidates[i]
@@ -451,7 +471,7 @@ function omp.find_new_session_file(
 			if fallback == nil then
 				fallback = info
 			end
-			if marker and head and head:find(marker, 1, true) ~= nil then
+			if marker and head and has_exact_marker(head, marker) then
 				info.matched_by_marker = true
 				return info
 			end

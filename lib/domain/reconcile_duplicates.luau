@@ -155,7 +155,7 @@ end
 -- 确定性主项排名：
 -- 1. 非 inbox 源文件 > inbox 源文件
 -- 2. 更靠后的泳道进度（Done > Review > Doing > Ready > Backlog）
--- 3. 更早的数字 ID（例如 A210 < A272）
+-- 3. 更早的数字 ID（例如 210 < 272 或 A210 < A272）
 -- 4. 按 (path, line) 升序
 function reconcile_duplicates.is_better_primary_candidate(
 	a: PrimaryCandidate,

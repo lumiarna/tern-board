@@ -91,7 +91,7 @@ flowchart LR
 Markdown 源文档的扫描与直写由 Host 侧 `sync_host` 驱动，遵循单写者与纪元栅栏约束：
 
 - **Channel 1（即时直写通道）**：响应看板同 VM 直调或 Window 命令 RPC 的单卡/批量修改、原子完成收口（`complete_card`：`🔁` 续建 + `🏁 keep/delete`）、建卡与删卡；写前先校验跨文件 `proj.duplicate_keys` 并重读目标源笔记做同文件重复 `Task ID` 扫描（`find_task_in_content_by_id`），离散属性在磁盘最新任务行上无损合并，标题/备注经 `expected_clean_title` / `expected_notes` 字段级 CAS 校验防覆盖外部并发编辑；每次写盘递增项目 `epoch` 并即时刷新内存快照、触发同 VM 看板重绘与 `KV_SYNC_STATE` 发布。
-- **Channel 2（全量扫描通道）**：在 2000ms Host Worker 预算下按 120ms 时间片与 16ms 让步遍历 `scan_paths ∪ { inbox_path }`（上限 2000 文件，4000 目录，1000 条有效任务），为无 ID 源任务单调回填 `🆔 A<n>`；启动时冻结 `epoch`，若提交前 `epoch` 变更则丢弃本轮整表覆盖并排队重启扫描。
+- **Channel 2（全量扫描通道）**：在 2000ms Host Worker 预算下按 120ms 时间片与 16ms 让步遍历 `scan_paths ∪ { inbox_path }`（上限 2000 文件，4000 目录，1000 条有效任务），为无 ID 源任务单调回填 `🆔 <n>`；启动时冻结 `epoch`，若提交前 `epoch` 变更则丢弃本轮整表覆盖并排队重启扫描。
 - **配置门禁**：`.tern/board.json` 必填合法 `.md` 文件路径 `sync.inbox_path`，`sync.scan_paths` 可选（留空时默认仅扫描 `inbox_path`）；`scan_paths` 与 `inbox_path` 均不可用时拦截扫描并锁定在配置浮层，仅缺失 `inbox_path` 时允许只读浏览并拦截新建任务（写前校验父目录存在性，绝不跨级建目录）。
 
 ### 会话捕获与跨重载恢复

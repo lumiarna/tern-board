@@ -222,7 +222,7 @@ function board_ai.build_prompt(
 
 	table.insert(lines, "")
 	table.insert(lines, "输出格式要求：只输出合法 JSON 对象，不要包含 Markdown 解释或多余前后缀：")
-	table.insert(lines, '{"summary":"一句话总结整体分级思路","items":[{"id":"A1","priority":"1","reason":"今天硬截止且阻塞下游"}]}')
+	table.insert(lines, '{"summary":"一句话总结整体分级思路","items":[{"id":"1","priority":"1","reason":"今天硬截止且阻塞下游"}]}')
 
 	table.insert(lines, "")
 	table.insert(lines, "待评估任务列表（共 " .. tostring(#candidates) .. " 条）：")
@@ -302,16 +302,33 @@ local function extract_json_text(raw: string): string?
 	return nil
 end
 
+local function normalize_entry_id(raw: any): string?
+	if type(raw) == "string" then
+		local trimmed = text.trim(raw)
+		if trimmed ~= "" then
+			return trimmed:lower()
+		end
+		return nil
+	end
+	if type(raw) == "number" and raw == raw and math.abs(raw) ~= math.huge and math.floor(raw) == raw then
+		return tostring(raw)
+	end
+	return nil
+end
+
 local function parse_proposal_entry(
 	entry: any,
 	by_key: { [string]: board_model.CardProjection },
 	seen: { [string]: boolean },
 	next_rank: number
 ): AiProposalItem?
-	if type(entry) ~= "table" or type(entry.id) ~= "string" then
+	if type(entry) ~= "table" then
 		return nil
 	end
-	local id_key = text.trim(entry.id):lower()
+	local id_key = normalize_entry_id(entry.id)
+	if not id_key then
+		return nil
+	end
 	local card = by_key[id_key]
 	if not card or seen[id_key] then
 		return nil

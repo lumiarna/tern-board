@@ -1,5 +1,5 @@
 --!strict
--- Layer 2 (COLA domain): 全局单调 Task ID 分配器（`A<n>`）与 `IdAllocatorStoragePort` 持久化端口。
+-- Layer 2 (COLA domain): 全局单调纯数字 Task ID 分配器（`<n>`）与 `IdAllocatorStoragePort` 持久化端口。
 -- 仅持久化单个整数计数器 `<data>/next-id`，严禁依赖宿主 `tern.*`。
 
 local path_util = require("./path_util")
@@ -91,7 +91,7 @@ function id_allocator.make_allocator(
 			next_num = r_fn()
 		end
 		local num = math.max(1, math.floor(next_num :: number))
-		while used_keys["a" .. tostring(num)] do
+		while used_keys[tostring(num)] do
 			num += 1
 		end
 		local candidate_next = num + 1
@@ -99,8 +99,8 @@ function id_allocator.make_allocator(
 		if ok_w == false then
 			return nil, nil, "failed to persist global next-id: " .. tostring(w_err or "write failed")
 		end
-		local new_id = "A" .. tostring(num)
-		local new_key = "a" .. tostring(num)
+		local new_id = tostring(num)
+		local new_key = new_id
 		used_keys[new_key] = true
 		next_num = candidate_next
 		return new_id, new_key, nil

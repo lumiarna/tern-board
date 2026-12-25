@@ -49,7 +49,7 @@ _Avoid_: 今日计划（与逾期软计划并列时）, 计划任务
 ### Identity & Synchronization
 
 **Task ID**:
-附加在任务行末尾、用于在跨文件扫描与直写定位中唯一标识同一个 **Source Task** 的全局单调编号（默认形如 `A1`、`A2`）。
+附加在任务行末尾、用于在跨文件扫描与直写定位中唯一标识同一个 **Source Task** 的全局单调纯数字编号（默认形如 `1`、`2`，同时兼容解析既有的字母数字 ID）。
 _Avoid_: Card ID, task key
 
 **Sync Inbox**（同步收件箱）:

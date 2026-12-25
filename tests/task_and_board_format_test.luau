@@ -359,6 +359,21 @@ test("task_format.compare_cards 按 7 级确定性规则稳定排序卡片", fun
 	equal(backlog_cards[16].id, "B4", "16th: no due, prio 4 (after nil=3.5)")
 	equal(backlog_cards[17].id, "B5", "17th: no due, prio 5")
 
+	-- 纯数字 id_key 按数值降序且排在非纯数字之前；非纯数字仍按字符串降序
+	local mixed_cards = {
+		{ id_key = "a5" },
+		{ id_key = "99" },
+		{ id_key = "100" },
+		{ id_key = "2" },
+		{ id_key = "a100" },
+	}
+	table.sort(mixed_cards, task_format.compare_cards)
+	equal(mixed_cards[1].id_key, "100", "numeric id desc: 100 first")
+	equal(mixed_cards[2].id_key, "99", "numeric id desc: 99 second")
+	equal(mixed_cards[3].id_key, "2", "numeric id desc: 2 third")
+	equal(mixed_cards[4].id_key, "a5", "numeric ids precede non-numeric; non-numeric lex desc")
+	equal(mixed_cards[5].id_key, "a100", "non-numeric lex desc a5 > a100")
+
 	-- 所有键完全相同时保持严格弱序返回 false
 	equal(task_format.compare_cards({ id_key = "a1" }, { id_key = "a1" }), false, "equal keys return false")
 end)

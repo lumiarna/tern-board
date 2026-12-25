@@ -136,28 +136,28 @@ test("commit_full_scan 回填缺失 ID、共享文件双项目不浪费 ID 且�
 	local scanned_a = task_format.parse_source_tasks(files["/vault/Tasks/Shared.md"], "/vault/Tasks/Shared.md", "tern-board")
 	local scanned_b = task_format.parse_source_tasks(files["/vault/Tasks/Shared.md"], "/vault/Tasks/Shared.md", "tern-board")
 
-	-- 项目 A 先提交：分配 A1 + ➕ 2026-12-22
+	-- 项目 A 先提交：分配 1 + ➕ 2026-12-22
 	local res_a = source_sync.commit_full_scan(proj_a, scanned_a, proj_a.epoch, nil, cb_a)
 	equal(res_a.invalidated, false, "proj_a scan committed")
-	equal(res_a.source_files_updated, 1, "proj_a wrote A1 to Shared.md")
+	equal(res_a.source_files_updated, 1, "proj_a wrote 1 to Shared.md")
 	equal(next_id_box.n, 2, "next_id advanced to 2")
-	assert(proj_a.src_map["a1"] ~= nil, "proj_a.src_map populated with a1")
+	assert(proj_a.src_map["1"] ~= nil, "proj_a.src_map populated with 1")
 	equal(proj_a.has_scanned, true, "proj_a.has_scanned set true")
 
-	-- 项目 B 后提交：磁盘已有 A1，直接采纳且不浪费 next-id
+	-- 项目 B 后提交：磁盘已有 1，直接采纳且不浪费 next-id
 	local res_b = source_sync.commit_full_scan(proj_b, scanned_b, proj_b.epoch, nil, cb_b)
 	equal(res_b.invalidated, false, "proj_b scan committed")
 	equal(res_b.source_files_updated, 0, "proj_b did not rewrite Shared.md")
 	equal(next_id_box.n, 2, "proj_b did not waste an ID")
-	assert(proj_b.src_map["a1"] ~= nil, "proj_b adopted a1 into src_map")
-	equal(proj_b.src_map["a1"].created, "2026-12-22", "proj_b adopted created date")
+	assert(proj_b.src_map["1"] ~= nil, "proj_b adopted 1 into src_map")
+	equal(proj_b.src_map["1"].created, "2026-12-22", "proj_b adopted created date")
 
 	-- 纪元栅栏：scan_epoch < proj.epoch 时直接作废，不覆盖最新内存快照
 	local stale_epoch = proj_a.epoch
 	state.bump_epoch(proj_a)
 	local stale_res = source_sync.commit_full_scan(proj_a, {}, stale_epoch, nil, cb_a)
 	equal(stale_res.invalidated, true, "stale scan_epoch invalidated")
-	assert(proj_a.src_map["a1"] ~= nil, "stale scan did not wipe proj_a.src_map")
+	assert(proj_a.src_map["1"] ~= nil, "stale scan did not wipe proj_a.src_map")
 end)
 
 -- 2. 外部行号漂移时按 `Task ID` 精准重定位写回
@@ -414,7 +414,7 @@ test("create_card 强制 inbox_path 门禁、父目录不存在报错且不建�
 	assert(files["/vault/Tasks/Inbox.md"] ~= nil, "Inbox.md created on disk")
 	assert(created ~= nil, "created SourceTask returned")
 	if created then
-		equal(created.id, "A5", "allocated A5")
+		equal(created.id, "5", "allocated 5")
 		equal(created.lane, "Doing", "lane is Doing")
 		equal(created.created, "2026-12-22", "created date stamped")
 		equal(#created.tags, 1, "auto-appended default_tag")
@@ -422,7 +422,7 @@ test("create_card 强制 inbox_path 门禁、父目录不存在报错且不建�
 		assert(created.body:find("kickoff notes", 1, true) ~= nil, "notes written")
 		assert(created.body:find(sid, 1, true) ~= nil, "session link written")
 	end
-	assert(proj.src_map["a5"] ~= nil, "a5 immediately added to proj.src_map")
+	assert(proj.src_map["5"] ~= nil, "5 immediately added to proj.src_map")
 	equal(next_id_box.n, 6, "next_id incremented to 6")
 end)
 
@@ -527,9 +527,9 @@ test("resolve_duplicate_conflicts_async 执行两阶段修复并立即刷新 src
 	assert(proj.src_map["d1"].body:find(sid_extra, 1, true) ~= nil, "extra session link merged into D1 primary")
 	assert(files[inbox_path]:find("Same task", 1, true) == nil, "D1 replica removed from Inbox.md")
 
-	-- D2 副本在 Inbox.md 获得了新 ID A10，且内存中已立即可见
-	assert(proj.src_map["a10"] ~= nil, "reassigned replica A10 refreshed in src_map")
-	equal(proj.src_map["a10"].clean_title, "Completely different task B", "A10 preserves replica title")
+	-- D2 副本在 Inbox.md 获得了新 ID 10，且内存中已立即可见
+	assert(proj.src_map["10"] ~= nil, "reassigned replica 10 refreshed in src_map")
+	equal(proj.src_map["10"].clean_title, "Completely different task B", "10 preserves replica title")
 end)
 
 -- 9. `scanner.run` SM04 纪元栅栏端到端验证：扫描中途直写递增 `epoch` 自动作废旧轮次并重启扫描
