@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="432" viewBox="0 0 1200 432"
+     role="img" aria-labelledby="title desc">
+  <title id="title">tern-board — 纯 Markdown 任务直连 Tern 看板，串联 omp 会话与 Worktree 收口</title>
+  <desc id="desc">左侧为项目名与主链路四个复选框状态映射；右侧上方是 TASKS.md 中的真实任务与会话/分支元数据，经双向同步连接下方 Tern 看板选中卡片，卡片展示 A12 任务编号、截止日期标签、泳道切换行与 ✓ Done 收口按钮，底部标注三种实时 Agent 状态色。</desc>
+
+  <defs>
+    <clipPath id="selected-card-clip">
+      <rect x="552" y="246" width="592" height="118" rx="12"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1200" height="432" rx="20" fill="#0d1117" stroke="#2d333f" stroke-width="1.5"/>
+
+  <!-- 左侧：标题与项目价值 -->
+  <g id="title-block" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif">
+    <text x="56" y="64" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace"
+          font-size="18" font-weight="600" letter-spacing="1.5" fill="#60a5fa">TERN PLUGIN  ·  MARKDOWN × AGENT</text>
+
+    <text x="54" y="150" font-size="76" font-weight="800" letter-spacing="-1.5" fill="#f8fafc">tern-board</text>
+    <rect x="438" y="88" width="20" height="58" rx="3" fill="#2563eb"/>
+
+    <text x="56" y="210" font-size="26" font-weight="500" fill="#e6edf3">纯 Markdown 任务，直连 Tern 看板</text>
+    <text x="56" y="250" font-size="26" font-weight="500" fill="#e6edf3">串联 omp 会话与 Worktree 自动收口</text>
+
+    <g font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace">
+      <text x="56" y="310" font-size="24" font-weight="700" fill="#8b949e">[ ]</text>
+      <text x="166" y="310" font-size="24" font-weight="700" fill="#93c5fd">[&lt;]</text>
+      <text x="276" y="310" font-size="24" font-weight="700" fill="#60a5fa">[/]</text>
+      <text x="386" y="310" font-size="24" font-weight="700" fill="#4ade80">[x]</text>
+
+      <text x="56" y="336" font-size="16" fill="#8b949e">Backlog</text>
+      <text x="166" y="336" font-size="16" fill="#8b949e">Ready</text>
+      <text x="276" y="336" font-size="16" fill="#60a5fa">Doing</text>
+      <text x="386" y="336" font-size="16" fill="#8b949e">Done</text>
+    </g>
+
+    <text x="56" y="384" font-size="17" fill="#8b949e">MIT License  ·  macOS / Linux  ·  Obsidian Tasks 兼容</text>
+  </g>
+
+  <line x1="526" y1="48" x2="526" y2="384" stroke="#21262d" stroke-width="1.5"/>
+
+  <!-- 右上：Markdown 唯一事实源 -->
+  <g id="source-file">
+    <rect x="552" y="48" width="592" height="112" rx="12" fill="#161b22" stroke="#2d333f" stroke-width="1.5"/>
+    <text x="572" y="77" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace"
+          font-size="17" font-weight="700" fill="#e6edf3">TASKS.md</text>
+    <text x="1124" y="77" text-anchor="end"
+          font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif"
+          font-size="16" fill="#8b949e">唯一事实源 · 不建私有数据库</text>
+    <line x1="568" y1="88" x2="1128" y2="88" stroke="#2d333f" stroke-width="1"/>
+
+    <text x="572" y="121" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace"
+          font-size="20" fill="#e6edf3"><tspan fill="#8b949e">- </tspan><tspan fill="#60a5fa" font-weight="700">[/]</tspan><tspan> 修复登录态刷新竞态 ⏫ </tspan><tspan fill="#60a5fa">#auth</tspan><tspan> 🆔 </tspan><tspan font-weight="700">A12</tspan></text>
+    <text x="572" y="149" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace"
+          font-size="17" fill="#8b949e"><tspan>    💬 0195a1b2…  </tspan><tspan fill="#4ade80">🌿 feat/auth</tspan></text>
+  </g>
+
+  <!-- 双向同步连接 -->
+  <g id="sync-link" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif">
+    <line x1="636" y1="166" x2="636" y2="190" stroke="#60a5fa" stroke-width="2"/>
+    <path d="M631 189 L641 189 L636 196 Z" fill="#60a5fa"/>
+
+    <line x1="1060" y1="172" x2="1060" y2="196" stroke="#60a5fa" stroke-width="2"/>
+    <path d="M1055 172 L1065 172 L1060 165 Z" fill="#60a5fa"/>
+
+    <text x="848" y="186" text-anchor="middle" font-size="18" font-weight="500" fill="#60a5fa">双向同步 · 重读合并与字段级 CAS</text>
+  </g>
+
+  <!-- 右下：真实看板工具栏与选中卡片 -->
+  <g id="board-proof" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
+    <!-- 视图切换 -->
+    <rect x="552" y="204" width="76" height="32" rx="6" fill="#2563eb"/>
+    <text x="590" y="226" text-anchor="middle" font-size="18" font-weight="600" fill="#ffffff">优先级</text>
+
+    <rect x="634" y="204" width="62" height="32" rx="6" fill="#161b22" stroke="#2d333f"/>
+    <text x="665" y="226" text-anchor="middle" font-size="18" fill="#c9d1d9">标签</text>
+
+    <rect x="702" y="204" width="62" height="32" rx="6" fill="#161b22" stroke="#2d333f"/>
+    <text x="733" y="226" text-anchor="middle" font-size="18" fill="#c9d1d9">日期</text>
+
+    <rect x="1024" y="204" width="120" height="32" rx="6" fill="#2563eb"/>
+    <text x="1084" y="226" text-anchor="middle" font-size="18" font-weight="600" fill="#ffffff">+ 新建任务</text>
+
+    <!-- 选中态卡片（左侧蓝色工作中状态条） -->
+    <rect x="552" y="246" width="592" height="118" rx="12" fill="#161b22" stroke="#2563eb" stroke-width="1.5"/>
+    <rect x="552" y="246" width="4" height="118" fill="#2563eb" clip-path="url(#selected-card-clip)"/>
+
+    <text x="574" y="283" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace"
+          font-size="20" font-weight="700" fill="#60a5fa">A12</text>
+    <text x="628" y="283" font-size="20" font-weight="700" fill="#f0f3f8">修复登录态刷新竞态</text>
+
+    <text x="1124" y="283" text-anchor="end" font-size="18">
+      <tspan fill="#fbbf24">📅 今天到期</tspan><tspan fill="#8b949e">  ·  </tspan><tspan fill="#8b949e">#auth</tspan>
+    </text>
+
+    <!-- 泳道行：前 4 颗紧贴切换，右侧独立 ✓ Done -->
+    <rect x="574" y="302" width="318" height="34" rx="6" fill="#1c2330" stroke="#2d333f"/>
+    <rect x="736" y="302" width="70" height="34" fill="#2563eb"/>
+    <line x1="666" y1="303" x2="666" y2="335" stroke="#2d333f" stroke-width="1"/>
+    <line x1="806" y1="303" x2="806" y2="335" stroke="#2d333f" stroke-width="1"/>
+
+    <g font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="17" text-anchor="middle">
+      <text x="620" y="325" fill="#8b949e">Backlog</text>
+      <text x="701" y="325" fill="#c9d1d9">Ready</text>
+      <text x="771" y="325" font-weight="700" fill="#ffffff">Doing</text>
+      <text x="849" y="325" fill="#c9d1d9">Review</text>
+    </g>
+
+    <rect x="1012" y="302" width="112" height="34" rx="6" fill="#142c1f" stroke="#16a34a" stroke-width="1.2"/>
+    <text x="1068" y="325" text-anchor="middle" font-size="18" font-weight="600" fill="#4ade80">✓ Done</text>
+  </g>
+
+  <!-- 实时 Agent 状态色图例（取自 styles.css 的运行时状态左条） -->
+  <g id="agent-state-legend" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="18" fill="#c9d1d9">
+    <circle cx="559" cy="394" r="5.5" fill="#2563eb"/>
+    <text x="574" y="400">工作中</text>
+
+    <circle cx="759" cy="394" r="5.5" fill="#dc2626"/>
+    <text x="774" y="400">等待输入</text>
+
+    <circle cx="979" cy="394" r="5.5" fill="#16a34a"/>
+    <text x="994" y="400">空闲</text>
+  </g>
+</svg>
