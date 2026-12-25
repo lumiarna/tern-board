@@ -35,7 +35,7 @@
       <text x="386" y="336" font-size="16" fill="#8b949e">Done</text>
     </g>
 
-    <text x="56" y="384" font-size="17" fill="#8b949e">MIT License  ·  macOS / Linux  ·  Obsidian Tasks 兼容</text>
+    <text x="56" y="384" font-size="17" fill="#8b949e">MIT License  ·  macOS / Linux / Windows</text>
   </g>
 
   <line x1="526" y1="48" x2="526" y2="384" stroke="#21262d" stroke-width="1.5"/>

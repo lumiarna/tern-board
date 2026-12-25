@@ -50,8 +50,29 @@ export type SpawnHandle = {
 export type ProcessSpawner<C> = (argv: { string }, opts: SpawnOptions<C>) -> SpawnHandle
 export type TimerFn<C> = (ms: number, fn: (cx: C?) -> ()) -> ()
 
+local function detect_initial_home(): string
+	if tern and tern.getenv then
+		local is_win = tern.runtime ~= nil and tern.runtime.os == "windows"
+		local order = if is_win then { "USERPROFILE", "HOME" } else { "HOME", "USERPROFILE" }
+		for _, key in ipairs(order) do
+			local ok, val = pcall(tern.getenv, key)
+			if ok and type(val) == "string" and val ~= "" then
+				return path_util.normalize(val)
+			end
+		end
+		if is_win then
+			local ok_d, d = pcall(tern.getenv, "HOMEDRIVE")
+			local ok_p, p = pcall(tern.getenv, "HOMEPATH")
+			if ok_d and ok_p and type(d) == "string" and d ~= "" and type(p) == "string" and p ~= "" then
+				return path_util.normalize(d .. p)
+			end
+		end
+	end
+	return ""
+end
+
 command_env.panes = pane_registry.new()
-command_env.cached_home = if tern and tern.getenv then path_util.normalize(tern.getenv("HOME") or "") else ""
+command_env.cached_home = detect_initial_home()
 command_env.cached_shell_path = ""
 
 export type DraftManagerPort = {

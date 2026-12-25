@@ -6,6 +6,7 @@ local omp = require("./omp")
 local path_util = require("../../domain/path_util")
 local state = require("../../domain/state")
 local status = require("../../domain/status")
+local system_gateway = require("../../domain/system_gateway")
 local text = require("../../domain/text")
 
 local agent_probe = {}
@@ -70,8 +71,7 @@ export type AgentProbeRuntime = {
 	process_run: () -> any,
 	refresh_chrome: () -> (),
 	sync_agent_tab_colors: (cx: WindowCx?) -> (),
-	resolve_tern_executable: (home: string, path_env: string?, fs_exists: (string) -> boolean) -> string,
-	build_exec_env: (home: string, path_env: string?) -> { [string]: string },
+	system: system_gateway.SystemGateway,
 }
 
 local runtime_port: AgentProbeRuntime? = nil
@@ -183,14 +183,14 @@ function agent_probe.run_tern_inspect(
 ): (boolean, any)
 	local rt = get_runtime()
 	local fs_exists_fn = rt.fs_exists()
-	local tern_bin = rt.resolve_tern_executable(rt.cached_home(), rt.cached_shell_path(), fs_exists_fn)
-	local env = rt.build_exec_env(rt.cached_home(), rt.cached_shell_path())
+	local tern_bin = rt.system.resolve_executable("tern", rt.cached_shell_path(), fs_exists_fn, rt.cached_home()) or "tern"
+	local env = rt.system.build_exec_env(rt.cached_shell_path(), rt.cached_home())
 	local proc_run = rt.process_run()
 	local json_decode = rt.json_decode()
 
 	return pcall(
 		proc_run,
-		{ tern_bin, "inspect", "--json" },
+		rt.system.wrap_exec_argv({ tern_bin, "inspect", "--json" }),
 		{ env = env, timeout_ms = 5000 },
 		function(res: ProcessResult, inspect_cx: WindowCx?)
 			local cur_cx = inspect_cx or active_cx
@@ -310,7 +310,7 @@ function agent_probe.try_migrate_continuation_session(
 	omp.read_session_continuation(
 		session_file,
 		get_runtime().process_run(),
-		nil,
+		get_runtime().fs_read(),
 		get_runtime().json_decode(),
 		function(read_ok: boolean, continuation_of: string?, header_title: string?, cb_cx: WindowCx?)
 			if not read_ok then

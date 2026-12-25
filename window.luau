@@ -9,14 +9,15 @@ end
 -- 仅分片加载 Window VM 实际使用的模块（Host 侧 `board_host*` / `board_view` 等仅由 `host.luau` 加载）。
 local MODULES = {
 	-- Layer 1: 纯原语
-	"./lib/domain/const", "./lib/domain/text", "./lib/domain/path_util", "./lib/infra/fs/paths",
-	-- Layer 2: 领域实体、格式解析/写回、持久化与状态机
+	"./lib/domain/const", "./lib/domain/text", "./lib/domain/path_util", "./lib/domain/system_gateway", "./lib/infra/fs/paths",
+	-- Layer 2: 领域实体、格式解析/写回、持久化、平台实现与状态机
+	"./lib/infra/platform/system_posix", "./lib/infra/platform/system_windows",
 	"./lib/domain/config", "./lib/domain/id_allocator", "./lib/infra/fs/store", "./lib/domain/task_body",
 	"./lib/domain/task_properties", "./lib/domain/task_sanitize", "./lib/domain/task_writeback",
 	"./lib/domain/task_recurrence", "./lib/domain/task_format", "./lib/domain/reconcile_duplicates",
 	"./lib/domain/state", "./lib/domain/status",
 	-- Layer 3: 应用用例与基础设施服务
-	"./lib/infra/agent/omp", "./lib/infra/worktree/worktree", "./lib/app/draft", "./lib/app/cmd_ports",
+	"./lib/infra/platform/system", "./lib/infra/agent/omp", "./lib/infra/worktree/worktree", "./lib/app/draft", "./lib/app/cmd_ports",
 	"./lib/app/source_clean_done", "./lib/app/source_conflicts", "./lib/app/source_sync", "./lib/app/scanner",
 	"./lib/app/cmd_session", "./lib/app/cmd_worktree_create", "./lib/app/cmd_worktree_merge", "./lib/app/cmd_auto_start",
 	-- Layer 4: 接口适配器与宿主探测

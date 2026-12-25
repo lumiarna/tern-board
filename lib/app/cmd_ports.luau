@@ -4,6 +4,7 @@
 
 local config = require("../domain/config")
 local state = require("../domain/state")
+local system_gateway = require("../domain/system_gateway")
 local task_format = require("../domain/task_format")
 
 local cmd_ports = {}
@@ -143,9 +144,11 @@ export type PendingWtMergeRecord = {
 	body_snapshot: string?,
 }
 
+export type SystemGateway = system_gateway.SystemGateway
+
 export type WtStreamExecOptions<C> = {
 	cwd: string,
-	env: { [string]: string },
+	env: { [string]: string }?,
 	timeout_ms: number,
 	process_spawn: WtProcessSpawner<C>?,
 	process_run: WtProcessRunner<C>?,
@@ -157,8 +160,8 @@ export type WtStreamExecOptions<C> = {
 export type MergeCardWorktreeDeps<C> = {
 	wt_bin: string,
 	repo_cwd: string,
-	home: string,
-	path_env: string?,
+	env: { [string]: string }?,
+	wrap_exec_argv: ((argv: { string }) -> { string })?,
 	process_run: WtProcessRunner<C>?,
 	process_spawn: WtProcessSpawner<C>?,
 	timer: WtTimerFn<C>?,
@@ -257,7 +260,8 @@ export type AgentPort = {
 		fs_read: ((string, number?) -> string)?,
 		json_decode: (string) -> any,
 		initial_cx: any,
-		on_done: (sessions: { OmpSessionInfo }, cx: any) -> ()
+		on_done: (sessions: { OmpSessionInfo }, cx: any) -> (),
+		yield_timer: ((ms: number, fn: (cx: any?) -> ()) -> ())?
 	) -> (),
 	resolve_jsonl_path: (
 		cwd: string,
@@ -291,7 +295,8 @@ export type AgentPort = {
 		fs_read: ((string, number?) -> string)?,
 		json_decode: (string) -> any,
 		initial_cx: any,
-		on_done: (titles_by_path: { [string]: string }, cx: any) -> ()
+		on_done: (titles_by_path: { [string]: string }, cx: any) -> (),
+		yield_timer: ((ms: number, fn: (cx: any?) -> ()) -> ())?
 	) -> (),
 	infer_worktree_branch_from_path: (jsonl_path: string, home: string?) -> string?,
 	candidate_session_dirs_for_cwd: (cwd: string, home: string?) -> { string },
@@ -308,10 +313,6 @@ export type AgentPort = {
 
 export type WorktreePort = {
 	validate_branch_input: (raw: string) -> (string?, string?),
-	resolve_tern_executable: (home: string, path_env: string?, fs_exists: (string) -> boolean) -> string,
-	resolve_wt_executable: (home: string, path_env: string?, fs_exists: (string) -> boolean) -> string?,
-	resolve_omp_executable: (home: string, path_env: string?, fs_exists: (string) -> boolean) -> string,
-	build_wt_env: (home: string, path_env: string?) -> { [string]: string },
 	build_wt_create_argv: (wt_bin: string, branch: string) -> { string },
 	build_wt_switch_argv: (wt_bin: string, branch: string) -> { string },
 	exec_wt_streaming: (
@@ -342,7 +343,6 @@ export type WorktreePort = {
 		kv_get: ((string) -> any)?,
 		kv_set: ((string, any) -> ())?
 	) -> PendingWtMergeRecord?,
-	is_ps_wt_merge_process: (ps_stdout: string, expected_branch: string?) -> boolean,
 }
 
 export type HostPort = {
@@ -505,6 +505,7 @@ export type CmdPorts = {
 	agent: AgentPort,
 	worktree: WorktreePort,
 	host: HostPort,
+	system: SystemGateway,
 }
 
 local active_ports: CmdPorts? = nil
@@ -534,6 +535,10 @@ end
 
 function cmd_ports.host(): HostPort
 	return cmd_ports.get().host
+end
+
+function cmd_ports.system(): SystemGateway
+	return cmd_ports.get().system
 end
 
 return cmd_ports

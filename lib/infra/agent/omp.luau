@@ -1,8 +1,9 @@
 --!strict
--- Layer 3: omp 会话目录编码、Worktree 会话自动发现、无 stat 时间戳排序与批量 `head` JSONL 首行标题提取。
+-- Layer 3: omp 会话目录编码（跨 POSIX/Windows）、Worktree 会话自动发现、无 stat 时间戳排序与两级有界/流式 JSONL 文件头读取。
 
 local const = require("../../domain/const")
 local path_util = require("../../domain/path_util")
+local system_gateway = require("../../domain/system_gateway")
 local task_format = require("../../domain/task_format")
 local text = require("../../domain/text")
 
@@ -55,52 +56,155 @@ export type ResolvedJsonlResult = {
 	worktree_branch: string?,
 }
 
+local platform_gateway: system_gateway.SystemGateway? = nil
 local default_home = ""
+local default_temp = ""
+local default_case_insensitive = false
+
+local BATCH_FS_SLICE_SIZE = 8
+
+function omp.set_platform_gateway(gw: system_gateway.SystemGateway?)
+	platform_gateway = gw
+	if gw ~= nil then
+		default_home = path_util.normalize(gw.home_dir())
+		default_temp = path_util.normalize(gw.temp_dir())
+		default_case_insensitive = gw.case_insensitive_fs
+	else
+		default_temp = ""
+		default_case_insensitive = false
+	end
+end
 
 function omp.set_default_home(home: string?)
 	default_home = if home and home ~= "" then path_util.normalize(home) else ""
+end
+
+function omp.set_default_temp(temp: string?)
+	default_temp = if temp and temp ~= "" then path_util.normalize(temp) else ""
 end
 
 local function effective_home(home: string?): string
 	return path_util.normalize(if home and home ~= "" then home else default_home)
 end
 
--- 按 `~/.omp/agent/sessions/<encoded_cwd>/` 约定编码目录路径
-function omp.encode_cwd(cwd: string, home: string?): string
-	local norm_cwd = path_util.normalize(cwd)
-	local norm_home = effective_home(home)
+local function effective_temp(temp_root: string?): string
+	if temp_root ~= nil then
+		return if temp_root ~= "" then path_util.normalize(temp_root) else ""
+	end
+	return default_temp
+end
 
-	if norm_home ~= "" and norm_home ~= "/" then
-		if norm_cwd == norm_home then
-			return "-"
-		end
-		local prefix = norm_home .. "/"
-		if text.starts_with(norm_cwd, prefix) then
-			local rel = norm_cwd:sub(#norm_home + 1)
-			return (rel:gsub("/", "-"))
+local function is_ci_for_paths(a: string, b: string, explicit_ci: boolean?): boolean
+	if explicit_ci ~= nil then
+		return explicit_ci
+	end
+	return default_case_insensitive or path_util.is_windows_path(a) or path_util.is_windows_path(b)
+end
+
+local function relative_within_root(norm_target: string, norm_root: string, ci: boolean): string?
+	if norm_root == "" or path_util.is_root(norm_root) then
+		return nil
+	end
+	local cmp_t = if ci then norm_target:lower() else norm_target
+	local cmp_r = if ci then norm_root:lower() else norm_root
+	if cmp_t == cmp_r then
+		return ""
+	end
+	local prefix = cmp_r .. "/"
+	if text.starts_with(cmp_t, prefix) then
+		return norm_target:sub(#prefix + 1)
+	end
+	return nil
+end
+
+local function encode_path_segments(seg: string): string
+	return (seg:gsub("[/\\:]", "-"))
+end
+
+-- 按 `oh-my-pi` `session-paths.ts` 规范编码 `~/.omp/agent/sessions/<encoded_cwd>/`：
+-- 1. 剥离 Windows 扩展长度前缀（`\\?\` / `\\?\UNC\`）；
+-- 2. 显式给定 `temp_root` 且命中时优先编码为 `-tmp` / `-tmp-<rel>`（匹配 Windows `%TEMP%` 嵌套在 `$HOME` 内场景）；
+-- 3. 命中 `home` 时编码为 `-` / `-<rel>`；
+-- 4. 其余绝对路径编码为 `--<去除前导斜杠并将 / \ : 替换为 ->--`（如 `D:\repo` -> `--D--repo--`）。
+function omp.encode_cwd(
+	cwd: string,
+	home: string?,
+	temp_root: string?,
+	case_insensitive: boolean?
+): string
+	local norm_cwd = path_util.normalize(cwd)
+	local norm_temp = if type(temp_root) == "string" and temp_root ~= "" then path_util.normalize(temp_root) else ""
+	if norm_temp ~= "" then
+		local temp_rel = relative_within_root(norm_cwd, norm_temp, is_ci_for_paths(norm_cwd, norm_temp, case_insensitive))
+		if temp_rel ~= nil then
+			if temp_rel == "" then
+				return "-tmp"
+			end
+			return "-tmp-" .. encode_path_segments(temp_rel)
 		end
 	end
 
-	local body = norm_cwd:gsub("^/+", ""):gsub("/+$", ""):gsub("/", "-")
-	return "--" .. body .. "--"
+	local norm_home = effective_home(home)
+	if norm_home ~= "" and not path_util.is_root(norm_home) then
+		local home_rel = relative_within_root(norm_cwd, norm_home, is_ci_for_paths(norm_cwd, norm_home, case_insensitive))
+		if home_rel ~= nil then
+			if home_rel == "" then
+				return "-"
+			end
+			return "-" .. encode_path_segments(home_rel)
+		end
+	end
+
+	local body = norm_cwd:gsub("^/+", ""):gsub("/+$", "")
+	return "--" .. encode_path_segments(body) .. "--"
 end
 
 function omp.sessions_root_dir(home: string?): string
-	return effective_home(home) .. "/.omp/agent/sessions"
+	return path_util.join(effective_home(home), ".omp/agent/sessions")
 end
 
-function omp.session_dir_for_cwd(cwd: string, home: string?): string
+function omp.session_dir_for_cwd(
+	cwd: string,
+	home: string?,
+	temp_root: string?,
+	case_insensitive: boolean?
+): string
 	local norm_home = effective_home(home)
-	return norm_home .. "/.omp/agent/sessions/" .. omp.encode_cwd(cwd, norm_home)
+	return path_util.join(omp.sessions_root_dir(norm_home), omp.encode_cwd(cwd, norm_home, temp_root, case_insensitive))
 end
 
-function omp.candidate_session_dirs_for_cwd(cwd: string, home: string?): { string }
+function omp.candidate_session_dirs_for_cwd(
+	cwd: string,
+	home: string?,
+	temp_root: string?
+): { string }
 	local norm_cwd = path_util.normalize(cwd)
-	local dirs: { string } = { omp.session_dir_for_cwd(norm_cwd, home) }
+	local dirs: { string } = {}
+	local seen: { [string]: boolean } = {}
+	local ci = default_case_insensitive or path_util.is_windows_path(norm_cwd)
+
+	local function add_dir(d: string)
+		local key = if ci then d:lower() else d
+		if not seen[key] then
+			seen[key] = true
+			table.insert(dirs, d)
+		end
+	end
+
+	local eff_temp = effective_temp(temp_root)
+	if eff_temp ~= "" then
+		local temp_rel = relative_within_root(norm_cwd, eff_temp, is_ci_for_paths(norm_cwd, eff_temp, nil))
+		if temp_rel ~= nil then
+			-- 优先命中 `oh-my-pi` 的 `-tmp-...` 桶，同时保留非 temp 兜底桶兼容旧版或手工目录
+			add_dir(omp.session_dir_for_cwd(norm_cwd, home, eff_temp))
+		end
+	end
+
+	add_dir(omp.session_dir_for_cwd(norm_cwd, home, ""))
 	if text.starts_with(norm_cwd, "/var/") or text.starts_with(norm_cwd, "/tmp/") then
-		table.insert(dirs, omp.session_dir_for_cwd("/private" .. norm_cwd, home))
+		add_dir(omp.session_dir_for_cwd("/private" .. norm_cwd, home, ""))
 	elseif text.starts_with(norm_cwd, "/private/var/") or text.starts_with(norm_cwd, "/private/tmp/") then
-		table.insert(dirs, omp.session_dir_for_cwd(norm_cwd:sub(9), home))
+		add_dir(omp.session_dir_for_cwd(norm_cwd:sub(9), home, ""))
 	end
 	return dirs
 end
@@ -137,9 +241,12 @@ local function build_worktree_encoded_prefix(enc: string): (string, boolean)
 	return enc .. const.WORKTREE_ENCODED_INFIX, false
 end
 
-local function extract_worktree_branch_from_encoded_dir(entry: string, enc: string): string?
+local function extract_worktree_branch_from_encoded_dir(entry: string, enc: string, ci: boolean?): string?
 	local wt_prefix, require_double_dash_tail = build_worktree_encoded_prefix(enc)
-	if not text.starts_with(entry, wt_prefix) then
+	local matched = if ci == true
+		then text.starts_with(entry:lower(), wt_prefix:lower())
+		else text.starts_with(entry, wt_prefix)
+	if not matched then
 		return nil
 	end
 	local rest = entry:sub(#wt_prefix + 1)
@@ -222,44 +329,50 @@ function omp.parse_session_header_text(
 	return title, sid, head, session_cwd, continuation_of
 end
 
--- 安全同步读文件头：严禁传入较小 `max_bytes`（`tern.fs.read` 对超长文件直接报错而非截断）。
+local function is_not_found_fs_error(err: any): boolean
+	local msg = tostring(err or ""):lower()
+	return msg:find("no such file", 1, true) ~= nil
+		or msg:find("enoent", 1, true) ~= nil
+		or msg:find("cannot find the file", 1, true) ~= nil
+		or msg:find("cannot find the path", 1, true) ~= nil
+		or msg:find("not found", 1, true) ~= nil
+end
+
+-- L1 有界同步快路径：向 `fs_read` 传入 `HEADER_FAST_READ_MAX_BYTES`（64 KiB），
+-- 对超大 `.jsonl` 零分配快速拒绝并交由 L2 跨平台异步流式读头，绝不在 UI 线程无界加载数十 MB 会话文件。
+local function try_fast_read_header(
+	path: string,
+	fs_read: ((string, number?) -> string)?,
+	json_decode: (string) -> any
+): (boolean, boolean, string?, string?, string?, string?, string?)
+	if fs_read == nil then
+		return false, false, nil, nil, nil, nil, nil
+	end
+	local ok, raw = pcall(fs_read, path, const.HEADER_FAST_READ_MAX_BYTES)
+	if ok and type(raw) == "string" then
+		if raw == "" then
+			return true, false, nil, nil, "", nil, nil
+		end
+		local title, sid, head, session_cwd, continuation_of = omp.parse_session_header_text(raw, json_decode)
+		return true, false, title, sid, head, session_cwd, continuation_of
+	end
+	return false, is_not_found_fs_error(raw), nil, nil, nil, nil, nil
+end
+
+-- 同步有界读取 `.jsonl` 文件头（严格传入 `HEADER_FAST_READ_MAX_BYTES`，避免同步无界读取大文件）。
 function omp.read_session_header(
 	path: string,
 	fs_read: (string, number?) -> string,
 	json_decode: (string) -> any
 ): (string?, string?, string?, string?, string?)
-	local ok, raw = pcall(fs_read, path)
-	if not ok or type(raw) ~= "string" or raw == "" then
+	local ok_read, _, title, sid, head, session_cwd, continuation_of = try_fast_read_header(path, fs_read, json_decode)
+	if not ok_read then
 		return nil, nil, nil, nil, nil
 	end
-	return omp.parse_session_header_text(raw, json_decode)
+	return title, sid, head, session_cwd, continuation_of
 end
 
--- 统一的 `head -n <lines>` 异步读取辅助函数（支持单/多文件与失败回退）
-local function spawn_head_process(
-	line_count: number,
-	target_paths: { string },
-	timeout_ms: number,
-	process_run: ProcessRunFn?,
-	on_result: (ok_stdout: string?, cx: any) -> ()
-): boolean
-	if process_run == nil then
-		return false
-	end
-	local argv: { string } = { "head", "-n", tostring(line_count) }
-	for _, p in ipairs(target_paths) do
-		table.insert(argv, p)
-	end
-	local ok_spawn = pcall(process_run, argv, { timeout_ms = timeout_ms }, function(res, cx)
-		if not res.timed_out and res.status == 0 and type(res.stdout) == "string" and res.stdout ~= "" then
-			on_result(res.stdout, cx)
-		else
-			on_result(nil, cx)
-		end
-	end)
-	return ok_spawn
-end
-
+-- 两级读取首行标题：先走 L1 有界 `fs_read(path, 64 KiB)` 零进程快路径；超大文件回退 L2 `SystemGateway.read_file_heads` 跨平台异步流式读头。
 function omp.read_first_line_title(
 	path: string,
 	process_run: ProcessRunFn?,
@@ -267,20 +380,24 @@ function omp.read_first_line_title(
 	json_decode: (string) -> any,
 	cb: (title: string?, cx: any) -> ()
 )
-	local started = spawn_head_process(1, { path }, 3000, process_run, function(stdout, cx)
-		if stdout ~= nil then
-			local title = omp.parse_session_header_text(stdout, json_decode)
-			cb(title, cx)
-			return
-		end
-		local fallback_title = if fs_read then omp.read_session_header(path, fs_read, json_decode) else nil
-		cb(fallback_title, cx)
-	end)
-	if started then
+	local ok_fast, missing, title = try_fast_read_header(path, fs_read, json_decode)
+	if ok_fast or missing then
+		cb(title, nil)
 		return
 	end
-	local title = if fs_read then omp.read_session_header(path, fs_read, json_decode) else nil
-	cb(title, nil)
+	if process_run ~= nil and platform_gateway ~= nil then
+		local started = platform_gateway.read_file_heads({ path }, 1, process_run :: any, function(heads, cx)
+			local raw_head = heads[path]
+			local parsed_title = if type(raw_head) == "string" and raw_head ~= ""
+				then omp.parse_session_header_text(raw_head, json_decode)
+				else nil
+			cb(parsed_title, cx)
+		end)
+		if started then
+			return
+		end
+	end
+	cb(nil, nil)
 end
 
 function omp.read_session_continuation(
@@ -290,23 +407,35 @@ function omp.read_session_continuation(
 	json_decode: (string) -> any,
 	cb: (read_ok: boolean, continuation_of: string?, title: string?, cx: any) -> ()
 )
-	local started = spawn_head_process(const.HEADER_READ_MAX_LINES, { path }, 3000, process_run, function(stdout, cx)
-		if stdout ~= nil then
-			local title, _, _, _, continuation_of = omp.parse_session_header_text(stdout, json_decode)
-			cb(true, continuation_of, title, cx)
-			return
-		end
-		cb(false, nil, nil, cx)
-	end)
-	if started then
+	local ok_fast, missing, title, _, head, _, continuation_of = try_fast_read_header(path, fs_read, json_decode)
+	if ok_fast then
+		cb(head ~= nil and head ~= "", continuation_of, title, nil)
 		return
 	end
-	if fs_read then
-		local title, _, head, _, continuation_of = omp.read_session_header(path, fs_read, json_decode)
-		cb(head ~= nil and head ~= "", continuation_of, title, nil)
-	else
+	if missing then
 		cb(false, nil, nil, nil)
+		return
 	end
+	if process_run ~= nil and platform_gateway ~= nil then
+		local started = platform_gateway.read_file_heads(
+			{ path },
+			const.HEADER_READ_MAX_LINES,
+			process_run :: any,
+			function(heads, cx)
+				local raw_head = heads[path]
+				if type(raw_head) == "string" and raw_head ~= "" then
+					local h_title, _, parsed_head, _, h_cont = omp.parse_session_header_text(raw_head, json_decode)
+					cb(parsed_head ~= "", h_cont, h_title, cx)
+				else
+					cb(false, nil, nil, cx)
+				end
+			end
+		)
+		if started then
+			return
+		end
+	end
+	cb(false, nil, nil, nil)
 end
 
 function omp.snapshot_session_files(
@@ -406,22 +535,25 @@ function omp.discover_session_dirs_for_cwd(
 		table.insert(encoded_variants, path_util.basename(cdir))
 	end
 
+	local ci = default_case_insensitive or path_util.is_windows_path(cwd) or path_util.is_windows_path(norm_home)
 	local ok, entries = pcall(fs_list, root_dir)
 	if ok and type(entries) == "table" then
 		-- 1. 主仓会话目录优先
 		for _, entry in ipairs(entries) do
+			local entry_cmp = if ci then entry:lower() else entry
 			for _, enc in ipairs(encoded_variants) do
-				if entry == enc then
-					add_dir(root_dir .. "/" .. entry, nil, 1)
+				local enc_cmp = if ci then enc:lower() else enc
+				if entry_cmp == enc_cmp then
+					add_dir(path_util.join(root_dir, entry), nil, 1)
 				end
 			end
 		end
 		-- 2. Worktree 会话目录（`<encoded_cwd>-.worktrunk-worktrees-<branch>[--]`）
 		for _, entry in ipairs(entries) do
 			for _, enc in ipairs(encoded_variants) do
-				local branch = extract_worktree_branch_from_encoded_dir(entry, enc)
+				local branch = extract_worktree_branch_from_encoded_dir(entry, enc, ci)
 				if branch ~= nil then
-					add_dir(root_dir .. "/" .. entry, branch, 2)
+					add_dir(path_util.join(root_dir, entry), branch, 2)
 				end
 			end
 		end
@@ -435,40 +567,6 @@ function omp.discover_session_dirs_for_cwd(
 	return out
 end
 
--- 解析 `head -n 1 <file1> <file2> ...` 标准输出
-function omp.parse_batch_head_output(
-	stdout: string,
-	paths_list: { string },
-	json_decode: (string) -> any
-): { [string]: string }
-	local titles_by_path: { [string]: string } = {}
-	if stdout == "" or #paths_list == 0 then
-		return titles_by_path
-	end
-
-	if #paths_list == 1 and not text.starts_with(stdout, "==> ") then
-		local t = omp.parse_session_header_text(stdout, json_decode)
-		if t and t ~= "" then
-			titles_by_path[paths_list[1]] = t
-		end
-		return titles_by_path
-	end
-
-	local current_path: string? = nil
-	for _, line in ipairs(text.split_lines(stdout)) do
-		local header_path = line:match("^==> (.*) <==$")
-		if header_path then
-			current_path = header_path
-		elseif current_path ~= nil and text.trim(line) ~= "" then
-			local t = omp.parse_session_header_text(line, json_decode)
-			if t and t ~= "" then
-				titles_by_path[current_path] = t
-			end
-			current_path = nil
-		end
-	end
-	return titles_by_path
-end
 
 function omp.format_session_pick_detail(session_id: string, worktree_branch: string?): string
 	if worktree_branch and worktree_branch ~= "" then
@@ -539,31 +637,45 @@ local function collect_top_candidates(
 	return selected
 end
 
-local function read_titles_via_fs(
-	unique_paths: { string },
-	fs_read: ((string, number?) -> string)?,
-	json_decode: (string) -> any
-): { [string]: string }
-	local titles_by_path: { [string]: string } = {}
-	if fs_read == nil then
-		return titles_by_path
-	end
-	for _, p in ipairs(unique_paths) do
-		local t = omp.read_session_header(p, fs_read, json_decode)
-		if t and t ~= "" then
-			titles_by_path[p] = t
+local function finish_batch_with_overflow(
+	titles_by_path: { [string]: string },
+	overflow_paths: { string },
+	process_run: ProcessRunFn?,
+	json_decode: (string) -> any,
+	done_cx: any,
+	on_done: (titles_by_path: { [string]: string }, cx: any) -> ()
+)
+	if #overflow_paths > 0 and process_run ~= nil and platform_gateway ~= nil then
+		local started = platform_gateway.read_file_heads(overflow_paths, 1, process_run :: any, function(heads, cx)
+			for _, p in ipairs(overflow_paths) do
+				local raw_head = heads[p]
+				if type(raw_head) == "string" and raw_head ~= "" then
+					local t = omp.parse_session_header_text(raw_head, json_decode)
+					if t and t ~= "" then
+						titles_by_path[p] = t
+					end
+				end
+			end
+			on_done(titles_by_path, cx or done_cx)
+		end)
+		if started then
+			return
 		end
 	end
-	return titles_by_path
+	on_done(titles_by_path, done_cx)
 end
 
+-- 两级批量读取首行标题：
+-- L1 先对每个文件走有界 `fs_read(path, 64 KiB)` 零进程快路径（大批次经 `yield_timer` 按片让步保护 50ms UI 预算）；
+-- L2 仅对超 64 KiB 被有界拒绝的超大 `.jsonl` 发起单次跨平台异步 `SystemGateway.read_file_heads` 流式读头。
 function omp.read_first_line_titles_batch(
 	paths_list: { string },
 	process_run: ProcessRunFn?,
 	fs_read: ((string, number?) -> string)?,
 	json_decode: (string) -> any,
 	initial_cx: any,
-	on_done: (titles_by_path: { [string]: string }, cx: any) -> ()
+	on_done: (titles_by_path: { [string]: string }, cx: any) -> (),
+	yield_timer: ((ms: number, fn: (cx: any?) -> ()) -> ())?
 )
 	local unique_paths: { string } = {}
 	local seen: { [string]: boolean } = {}
@@ -578,16 +690,42 @@ function omp.read_first_line_titles_batch(
 		return
 	end
 
-	local started = spawn_head_process(1, unique_paths, 5000, process_run, function(stdout, done_cx)
-		local titles_by_path = if stdout ~= nil
-			then omp.parse_batch_head_output(stdout, unique_paths, json_decode)
-			else read_titles_via_fs(unique_paths, fs_read, json_decode)
-		on_done(titles_by_path, done_cx or initial_cx)
-	end)
-	if started then
+	local titles_by_path: { [string]: string } = {}
+	local overflow_paths: { string } = {}
+
+	local function probe_one(p: string)
+		local ok_fast, missing, t = try_fast_read_header(p, fs_read, json_decode)
+		if ok_fast then
+			if t and t ~= "" then
+				titles_by_path[p] = t
+			end
+		elseif not missing then
+			table.insert(overflow_paths, p)
+		end
+	end
+
+	if fs_read ~= nil and yield_timer ~= nil and #unique_paths > BATCH_FS_SLICE_SIZE then
+		local idx = 1
+		local function step(cur_cx: any?)
+			local last = math.min(#unique_paths, idx + BATCH_FS_SLICE_SIZE - 1)
+			for i = idx, last do
+				probe_one(unique_paths[i])
+			end
+			idx = last + 1
+			if idx > #unique_paths then
+				finish_batch_with_overflow(titles_by_path, overflow_paths, process_run, json_decode, cur_cx or initial_cx, on_done)
+			else
+				yield_timer(1, step)
+			end
+		end
+		step(initial_cx)
 		return
 	end
-	on_done(read_titles_via_fs(unique_paths, fs_read, json_decode), initial_cx)
+
+	for _, p in ipairs(unique_paths) do
+		probe_one(p)
+	end
+	finish_batch_with_overflow(titles_by_path, overflow_paths, process_run, json_decode, initial_cx, on_done)
 end
 
 function omp.list_sessions(
@@ -600,7 +738,8 @@ function omp.list_sessions(
 	fs_read: ((string, number?) -> string)?,
 	json_decode: (string) -> any,
 	initial_cx: any,
-	on_done: (sessions: { OmpSessionInfo }, cx: any) -> ()
+	on_done: (sessions: { OmpSessionInfo }, cx: any) -> (),
+	yield_timer: ((ms: number, fn: (cx: any?) -> ()) -> ())?
 )
 	local dirs = omp.discover_session_dirs_for_cwd(cwd, home, fs_list)
 	local selected = collect_top_candidates(
@@ -637,7 +776,8 @@ function omp.list_sessions(
 				})
 			end
 			on_done(out, done_cx)
-		end
+		end,
+		yield_timer
 	)
 end
 
@@ -852,16 +992,22 @@ function omp.parse_unpacked_session_path(stdout: string): string?
 	return nil
 end
 
-local function shell_quote_arg(arg: string): string
+local function shell_quote_arg(arg: string, custom_quote: ((string) -> string)?): string
+	if custom_quote ~= nil then
+		return custom_quote(arg)
+	end
+	if platform_gateway ~= nil then
+		return platform_gateway.quote_shell_arg(arg)
+	end
 	return "'" .. (arg:gsub("'", "'\\''")) .. "'"
 end
 
-function omp.build_omp_resume_command(resume_arg: string): string
-	return "omp --resume " .. shell_quote_arg(resume_arg)
+function omp.build_omp_resume_command(resume_arg: string, custom_quote: ((string) -> string)?): string
+	return "omp --resume " .. shell_quote_arg(resume_arg, custom_quote)
 end
 
 -- 构造新建 omp 会话启动命令：未指定返回 `"omp"`；支持逻辑角色、裸 slug 与 `<base>:<thinking>` 自动拆分；非法值报错不静默回落。
-function omp.build_omp_start_command(model: string?): (string?, string?)
+function omp.build_omp_start_command(model: string?, custom_quote: ((string) -> string)?): (string?, string?)
 	if model == nil then
 		return "omp", nil
 	end
@@ -875,13 +1021,13 @@ function omp.build_omp_start_command(model: string?): (string?, string?)
 		local lower_level = suffix:lower()
 		if const.OMP_THINKING_LEVELS[lower_level] == true then
 			return "omp --model "
-				.. shell_quote_arg(base)
+				.. shell_quote_arg(base, custom_quote)
 				.. " --thinking "
-				.. shell_quote_arg(lower_level),
+				.. shell_quote_arg(lower_level, custom_quote),
 				nil
 		end
 	end
-	return "omp --model " .. shell_quote_arg(trimmed), nil
+	return "omp --model " .. shell_quote_arg(trimmed, custom_quote), nil
 end
 
 return omp

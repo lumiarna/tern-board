@@ -520,8 +520,7 @@ test("config modal clean-done flow: 0 candidates, incomplete scan, cancel/Esc, l
 		end,
 		read_json = function() return nil, nil end,
 		write_json = function() return true, nil end,
-		resolve_omp_executable = function() return "omp" end,
-		build_exec_env = function() return {} end,
+		system = require("../lib/infra/platform/system").create({ os_name = "macos" }),
 		get_project_tasks_snapshot = function(pid: string, r: string?)
 			return {
 				pid = pid,

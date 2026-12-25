@@ -7,10 +7,14 @@ local omp = require("./lib/infra/agent/omp")
 local paths = require("./lib/infra/fs/paths")
 local store = require("./lib/infra/fs/store")
 local sync_host = require("./lib/adapter/sync_host")
-local worktree = require("./lib/infra/worktree/worktree")
+local system = require("./lib/infra/platform/system")
+
+local sys = system.from_host()
+paths.set_home(sys.home_dir())
+omp.set_platform_gateway(sys)
 
 sync_host.set_ports({
-	home = function(): string return paths.HOME end,
+	home = sys.home_dir,
 	data_dir = paths.data_dir,
 	projects_registry_path = paths.projects_registry_path,
 	create_id_allocator_storage = store.create_id_allocator_storage,
@@ -23,7 +27,7 @@ sync_host.set_ports({
 	fs_read = tern.fs.read,
 	write_json = store.write_json,
 	kv_set = store.kv_set,
-	case_insensitive_fs = (tern.runtime ~= nil and (tern.runtime.os == "macos" or tern.runtime.os == "windows")),
+	case_insensitive_fs = sys.case_insensitive_fs,
 	process_run = tern.process.run :: any,
 	json_decode = tern.json.decode,
 	json_encode_array = function(arr: { string }): string
@@ -38,7 +42,7 @@ sync_host.set_ports({
 
 board_host.set_ports({
 	store_format = store.FORMAT,
-	home = function(): string return paths.HOME end,
+	home = sys.home_dir,
 	data_dir = paths.data_dir,
 	kv_get = store.kv_get,
 	kv_set = store.kv_set,
@@ -55,8 +59,7 @@ board_host.set_ports({
 		local proj, err = sync_host.register_or_refresh_project(root)
 		return proj ~= nil, err
 	end,
-	resolve_omp_executable = worktree.resolve_omp_executable,
-	build_exec_env = worktree.build_wt_env,
+	system = sys,
 	get_project_tasks_snapshot = sync_host.get_project_tasks_snapshot,
 	subscribe_tasks = sync_host.subscribe_tasks,
 	unsubscribe_tasks = sync_host.unsubscribe_tasks,

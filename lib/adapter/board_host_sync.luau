@@ -7,6 +7,7 @@ local board_ai = require("../domain/board_ai")
 local board_model = require("../domain/board_model")
 local path_util = require("../domain/path_util")
 local source_sync = require("../app/source_sync")
+local system_gateway = require("../domain/system_gateway")
 local task_format = require("../domain/task_format")
 local text = require("../domain/text")
 
@@ -72,8 +73,7 @@ export type HostInfraPorts = {
 	read_json: (path: string, max_bytes: number?, custom_ops: FsOps?) -> (any?, string?),
 	write_json: (path: string, val: any, custom_ops: FsOps?) -> (boolean, string?),
 	reload_project_config: ((root: string) -> (boolean, string?))?,
-	resolve_omp_executable: (home: string, path_env: string?, fs_exists: (string) -> boolean) -> string,
-	build_exec_env: (home: string, path_env: string?) -> { [string]: string },
+	system: system_gateway.SystemGateway,
 	-- 同 Host VM 内存直连端口（由 `host.luau` 注入 `sync_host` 实现，零磁盘索引缓存、零 Window 数据写绕环）
 	get_project_tasks_snapshot: ((pid: string, root: string?) -> InVmTasksSnapshot)?,
 	subscribe_tasks: ((listener: (pid: string) -> ()) -> ())?,

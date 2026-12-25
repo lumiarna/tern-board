@@ -68,7 +68,7 @@ function status.is_omp_command_string(cmd: string?): boolean
 	for token in lower:gmatch("%S+") do
 		local base = token:match("([^/\\]+)$") or token
 		base = base:gsub("^[\"']+", ""):gsub("[\"']+$", "")
-		if base == "omp" then
+		if base == "omp" or base == "omp.exe" or base == "omp.cmd" or base == "omp.bat" then
 			return true
 		end
 	end
@@ -144,7 +144,7 @@ local function resolve_exact_path<P>(raw_target: string?, projects_by_pid: { [st
 		return nil
 	end
 	local target = path_util.normalize(raw_target)
-	if target == "" or target == "." or target == "/" then
+	if target == "" or target == "." or path_util.is_root(target) then
 		return nil
 	end
 
@@ -152,7 +152,7 @@ local function resolve_exact_path<P>(raw_target: string?, projects_by_pid: { [st
 		local p = (proj :: any) :: ProjectLike
 		if p.cfg and p.cfg.root then
 			local norm_root = path_util.normalize(p.cfg.root)
-			if target == norm_root or target == path_util.config_in_cwd(norm_root) then
+			if path_util.paths_equal(target, norm_root) or path_util.paths_equal(target, path_util.config_in_cwd(norm_root)) then
 				return proj
 			end
 		end

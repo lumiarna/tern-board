@@ -15,6 +15,7 @@ local scanner = require("./app/scanner")
 local source_sync = require("./app/source_sync")
 local store = require("./infra/fs/store")
 local sync_client = require("./adapter/sync_client")
+local system = require("./infra/platform/system")
 local worktree = require("./infra/worktree/worktree")
 
 local bootstrap = {}
@@ -59,7 +60,7 @@ local function make_source_sync_runtime(): source_sync.SourceSyncRuntime
 	}
 end
 
-local function make_scanner_runtime(): scanner.ScannerRuntime
+local function make_scanner_runtime(sys: system.SystemGateway): scanner.ScannerRuntime
 	return {
 		now_ms = function(): number
 			return tern.now()
@@ -77,14 +78,14 @@ local function make_scanner_runtime(): scanner.ScannerRuntime
 				tern.log.warn(msg)
 			end
 		end,
-		case_insensitive_fs = (tern.runtime ~= nil and (tern.runtime.os == "macos" or tern.runtime.os == "windows")),
+		case_insensitive_fs = sys.case_insensitive_fs,
 		on_state_changed = function(_proj: any?)
 			refresh_chrome()
 		end,
 	}
 end
 
-local function make_cmd_ports(): cmd_ports.CmdPorts
+local function make_cmd_ports(sys: system.SystemGateway): cmd_ports.CmdPorts
 	return {
 		fs = {
 			read_text = store.read_text,
@@ -121,10 +122,6 @@ local function make_cmd_ports(): cmd_ports.CmdPorts
 		},
 		worktree = {
 			validate_branch_input = worktree.validate_branch_input,
-			resolve_tern_executable = worktree.resolve_tern_executable,
-			resolve_wt_executable = worktree.resolve_wt_executable,
-			resolve_omp_executable = worktree.resolve_omp_executable,
-			build_wt_env = worktree.build_wt_env,
 			build_wt_create_argv = worktree.build_wt_create_argv,
 			build_wt_switch_argv = worktree.build_wt_switch_argv,
 			exec_wt_streaming = worktree.exec_wt_streaming,
@@ -137,8 +134,8 @@ local function make_cmd_ports(): cmd_ports.CmdPorts
 			load_pending_merges = worktree.load_pending_merges,
 			save_pending_merge = worktree.save_pending_merge,
 			remove_pending_merge = worktree.remove_pending_merge,
-			is_ps_wt_merge_process = worktree.is_ps_wt_merge_process,
 		},
+		system = sys,
 		host = {
 			cached_home = function(): string
 				return command_env.cached_home
@@ -212,17 +209,22 @@ local function make_cmd_ports(): cmd_ports.CmdPorts
 end
 
 function bootstrap.install_runtime_ports()
+	local sys = system.from_host()
+	local detected_home = sys.home_dir()
+	if detected_home ~= "" then
+		paths.set_home(detected_home)
+	end
 	if command_env.cached_home == "" then
 		command_env.cached_home = paths.HOME
 	end
-	if command_env.cached_shell_path == "" and tern and tern.getenv then
-		command_env.cached_shell_path = tern.getenv("PATH") or ""
+	if command_env.cached_shell_path == "" then
+		command_env.cached_shell_path = sys.path_env()
 	end
 	id_allocator.set_storage(store.create_id_allocator_storage())
-	omp.set_default_home(paths.HOME)
+	omp.set_platform_gateway(sys)
 	draft.set_default_agent_sessions(omp)
 	source_sync.set_runtime(make_source_sync_runtime())
-	scanner.set_runtime(make_scanner_runtime())
+	scanner.set_runtime(make_scanner_runtime(sys))
 	command_env.set_app_ports({
 		collect_linked_session_ids = sync_client.collect_linked_session_ids,
 		mutate_card = source_sync.mutate_card,
@@ -250,10 +252,9 @@ function bootstrap.install_runtime_ports()
 		process_run = command_env.process_run,
 		refresh_chrome = command_env.refresh_chrome,
 		sync_agent_tab_colors = command_env.sync_agent_tab_colors,
-		resolve_tern_executable = worktree.resolve_tern_executable,
-		build_exec_env = worktree.build_wt_env,
+		system = sys,
 	})
-	cmd_ports.set(make_cmd_ports())
+	cmd_ports.set(make_cmd_ports(sys))
 end
 
 return bootstrap

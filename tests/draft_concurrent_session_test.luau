@@ -581,7 +581,7 @@ test("R-23: agent_probe preserves pending session bind across async writeback an
 	state.projects_by_pid = prev_projects
 end)
 
-test("R-23: Linked_Untitled heals final title via detached async head probe on exited/closed while clearing KV immediately", function()
+test("R-23: Linked_Untitled heals final title via detached fs_read probe on exited/closed while clearing KV immediately", function()
 	equal((draft :: any).get_default_agent_sessions, nil, "dead draft.get_default_agent_sessions export removed")
 	local sdir = "/tmp/r23-detached-final-title"
 	local sid1 = "11112222-3333-4444-5555-666677778881"
@@ -595,7 +595,9 @@ test("R-23: Linked_Untitled heals final title via detached async head probe on e
 		[path1] = '{"type":"session","id":"' .. sid1 .. '"}\n',
 		[path2] = '{"type":"session","id":"' .. sid2 .. '"}\n',
 	}
-	local pending_heads: { { path: string, cb: (res: any, cx: any) -> () } } = {}
+	local proc_calls = 0
+	local exit_reads = 0
+	local count_exit_reads = false
 	local persisted_kv: any = "uninitialized"
 	local healed_titles: { { id_key: string, sid: string, title: string, branch: string? } } = {}
 
@@ -605,13 +607,13 @@ test("R-23: Linked_Untitled heals final title via detached async head probe on e
 				return {}
 			end,
 			fs_read = function(p: string)
+				if count_exit_reads then
+					exit_reads += 1
+				end
 				return contents[p] or ""
 			end,
-			process_run = function(argv: { string }, _opts: any, cb: any)
-				table.insert(pending_heads, {
-					path = argv[4],
-					cb = cb,
-				})
+			process_run = function(_argv: { string }, _opts: any, _cb: any)
+				proc_calls += 1
 			end,
 			json_decode = tern.json.decode,
 			now_ms = function()
@@ -669,30 +671,19 @@ test("R-23: Linked_Untitled heals final title via detached async head probe on e
 	equal(mgr:on_pane_session_file(9102, path2, nil), true, "pane 9102 entered Linked_Untitled")
 	assert(type(persisted_kv) == "table", "both Linked_Untitled entries persisted in KV while alive")
 
-	-- Pane 9101 收到 on_agent_finished("exited")，随后又收到 on_agent_state("exited")；Pane 9102 直接收到 on_agent_state("exited")
+	-- 退出前标题已落盘；Pane 9101 连续收到 on_agent_finished("exited") 与 on_agent_state("exited")，仅触发一次探测
+	contents[path1] = '{"type":"title","v":1,"title":"快速单轮执行标题"}\n'
+	contents[path2] = '{"type":"title","v":1,"title":"退出前落盘标题"}\n'
+	count_exit_reads = true
 	mgr:on_agent_finished({ pane = 9101, result = "exited" }, nil)
 	mgr:on_agent_state({ pane = 9101, old = "working", new = "exited" }, nil)
 	mgr:on_agent_state({ pane = 9102, old = "working", new = "exited" }, nil)
 
-	-- 异步 head 回调尚未返回前，常驻内存与持久化 KV 已立即清空，且每个窗格仅发起一次脱离探测
-	equal(persisted_kv, nil, "persisted KV cleared immediately on agent exit without waiting for async head")
-	equal(#pending_heads, 2, "exactly one detached head -n 1 spawned per exited Linked_Untitled pane")
-
-	-- 异步 head 回调晚于条目移除返回首行标题：仍必须精确触发 on_title_updated 自愈
-	pending_heads[1].cb({
-		status = 0,
-		stdout = '{"type":"title","v":1,"title":"快速单轮执行标题"}\n',
-		stderr = "",
-		timed_out = false,
-	}, nil)
-	pending_heads[2].cb({
-		status = 0,
-		stdout = '{"type":"title","v":1,"title":"退出前落盘标题"}\n',
-		stderr = "",
-		timed_out = false,
-	}, nil)
-
-	equal(#healed_titles, 2, "both detached async probes healed titles after pane entries were removed")
+	-- 常驻内存与持久化 KV 已立即清空，零外部 head 进程，且每个窗格仅发起一次脱离探测并自愈标题
+	equal(persisted_kv, nil, "persisted KV cleared immediately on agent exit")
+	equal(proc_calls, 0, "zero external head processes spawned")
+	equal(exit_reads, 2, "exactly one detached fs_read probe per exited Linked_Untitled pane")
+	equal(#healed_titles, 2, "both detached probes healed titles when pane entries were removed")
 	equal(healed_titles[1].id_key, "t1", "1st healed card id_key")
 	equal(healed_titles[1].sid, sid1, "1st healed session id")
 	equal(healed_titles[1].title, "快速单轮执行标题", "1st healed title")

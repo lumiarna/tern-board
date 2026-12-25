@@ -12,11 +12,11 @@
 
 | 模式 | 所需环境 | 解锁能力 |
 | --- | --- | --- |
-| **轻量看板模式** | **Tern**（必需，macOS / Linux） | 多维看板（优先级 / 标签 / 日期三视图）、拖拽改优先级与合并任务、快捷改期、同 Block 编辑、直写 Markdown（兼容 Obsidian Tasks） |
+| **轻量看板模式** | **Tern**（必需，macOS / Linux / Windows 桌面端） | 多维看板（优先级 / 标签 / 日期三视图）、拖拽改优先级与合并任务、快捷改期、同 Block 编辑、直写 Markdown（兼容 Obsidian Tasks） |
 | **Agent 联动模式** | 额外安装 **`omp` CLI** | 从卡片一键启动/关联 Agent 会话、实时状态高亮（等待输入 / 工作中 / 空闲 / 待验收）、看板「AI 排优先级」、`⚡` 自动派发、`🤖` 模型覆盖 |
 | **Worktree 闭环模式** | 额外安装 **`wt`（Worktrunk CLI）** | 一键创建独立 Git Worktree 分支并迁移会话上下文、完成任务时自动串行 `wt merge` 合并清理分支 |
 
-> **平台说明**：当前仅支持 **macOS / Linux** 桌面端 Tern；iOS 与 Windows 暂未适配。
+> **平台说明**：支持 **macOS / Linux / Windows** 桌面端 Tern；iOS 暂不支持。
 
 ### 重要前置：Worktrunk 目录约定（仅使用 Worktree 时需要）
 

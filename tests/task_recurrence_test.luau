@@ -556,9 +556,6 @@ test("cmd_worktree_merge defers 🏁 delete / 🔁 until wt merge succeeds and e
 			end,
 		} :: any,
 		worktree = {
-			resolve_wt_executable = function()
-				return "/usr/local/bin/wt"
-			end,
 			merge_worktree_for_card = function(branch: string, _deps: any, cx: any, on_done: any)
 				if merge_should_succeed then
 					on_done({ outcome = "merged", branch = branch }, nil, cx)
@@ -570,6 +567,22 @@ test("cmd_worktree_merge defers 🏁 delete / 🔁 until wt merge succeeds and e
 			remove_pending_merge = function()
 				return nil
 			end,
+		} :: any,
+		system = {
+			case_insensitive_fs = true,
+			home_dir = function() return "/tmp" end,
+			temp_dir = function() return "/tmp" end,
+			path_env = function() return "/usr/bin" end,
+			resolve_executable = function(name: string)
+				if name == "wt" then return "/usr/local/bin/wt" end
+				return name
+			end,
+			wrap_exec_argv = function(argv: { string }) return argv end,
+			build_exec_env = function() return {} end,
+			quote_shell_arg = function(a: string) return "'" .. a .. "'" end,
+			refresh_login_path = function() end,
+			check_process_alive = function() return true end,
+			read_file_heads = function() return false end,
 		} :: any,
 		host = {
 			cached_home = function()
@@ -920,12 +933,7 @@ test("board_host enforces one-way Done gate, card Reopen, editor dirty-flush bef
 		write_json = function()
 			return true, nil
 		end,
-		resolve_omp_executable = function()
-			return "omp"
-		end,
-		build_exec_env = function()
-			return {}
-		end,
+		system = require("../lib/infra/platform/system").create({ os_name = "macos" }),
 		get_project_tasks_snapshot = function()
 			return {
 				pid = env.proj.cfg.pid,

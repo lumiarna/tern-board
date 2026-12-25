@@ -45,8 +45,11 @@ local MODULE_LAYERS: { [string]: number } = {
 	const = 1,
 	text = 1,
 	path_util = 1,
+	system_gateway = 1,
 	paths = 1,
-	-- Layer 2: 领域实体、格式解析/写回、持久化与状态机
+	-- Layer 2: 领域实体、格式解析/写回、持久化、平台实现与状态机
+	system_posix = 2,
+	system_windows = 2,
 	config = 2,
 	config_form = 2,
 	id_allocator = 2,
@@ -63,6 +66,7 @@ local MODULE_LAYERS: { [string]: number } = {
 	state = 2,
 	status = 2,
 	-- Layer 3: 应用用例与领域服务
+	system = 3,
 	omp = 3,
 	worktree = 3,
 	draft = 3,
@@ -115,7 +119,7 @@ local HOST_ONLY_MODULES: { [string]: boolean } = {
 }
 
 type ColaLayer = "domain" | "app" | "infra" | "adapter" | "bootstrap"
-type InfraSubdomain = "fs" | "agent" | "worktree" | "host"
+type InfraSubdomain = "fs" | "agent" | "worktree" | "host" | "platform"
 type ColaTargetSpec = {
 	layer: ColaLayer,
 	infra_sub: InfraSubdomain?,
@@ -127,6 +131,7 @@ local COLA_TARGET_LAYERS: { [string]: ColaTargetSpec } = {
 	const = { layer = "domain" },
 	text = { layer = "domain" },
 	path_util = { layer = "domain" },
+	system_gateway = { layer = "domain" },
 	id_allocator = { layer = "domain" },
 	task_body = { layer = "domain" },
 	task_properties = { layer = "domain" },
@@ -160,6 +165,9 @@ local COLA_TARGET_LAYERS: { [string]: ColaTargetSpec } = {
 	worktree = { layer = "infra", infra_sub = "worktree" },
 	pane_registry = { layer = "infra", infra_sub = "host" },
 	command_env = { layer = "infra", infra_sub = "host" },
+	system_posix = { layer = "infra", infra_sub = "platform" },
+	system_windows = { layer = "infra", infra_sub = "platform" },
+	system = { layer = "infra", infra_sub = "platform" },
 	-- Adapter (`lib/adapter/`): 仅允许依赖 domain / app / 同层 adapter，不直接依赖 infra 实现
 	sync_client = { layer = "adapter" },
 	sync_host = { layer = "adapter" },
@@ -183,6 +191,8 @@ local COLA_TARGET_LAYERS: { [string]: ColaTargetSpec } = {
 local EXTRA_ZERO_HOST_MODULES = {
 	"omp",
 	"pane_registry",
+	"system_posix",
+	"system_windows",
 	"board_cards",
 	"board_config_view",
 	"board_view",
@@ -979,6 +989,30 @@ test("Shift Left Gate C: cmd_ports.luau FsPort/AgentPort/WorktreePort/HostPort h
 			)
 		end
 	end
+
+	-- 同样校验 `SystemGateway` 零死字段（跨 app / adapter / infra / bootstrap / host 消费方）
+	local sys_gw_src = tern.fs.read(REPO_ROOT .. "/lib/domain/system_gateway.luau")
+	local sys_consumer_chunks: { string } = {
+		strip_comments_and_strings(tern.fs.read(REPO_ROOT .. "/host.luau")),
+	}
+	for _, entry in ipairs(lib_modules) do
+		if entry.name ~= "system_gateway" and entry.rel_dir ~= "infra/platform" then
+			table.insert(sys_consumer_chunks, strip_comments_and_strings(tern.fs.read(entry.full_path)))
+		end
+	end
+	local combined_sys_consumers = " " .. table.concat(sys_consumer_chunks, "\n ") .. " "
+	local sys_fields = extract_port_fields(sys_gw_src, "SystemGateway")
+	assert(#sys_fields > 0, "Expected non-empty field list for SystemGateway")
+	for _, field_name in ipairs(sys_fields) do
+		local used = combined_sys_consumers:find("[.:]" .. field_name .. "[^%w_]", 1, false) ~= nil
+		assert(
+			used,
+			string.format(
+				"Dead SystemGateway field detected: SystemGateway.%s is never accessed outside lib/infra/platform/",
+				field_name
+			)
+		)
+	end
 end)
 
 test("commands.register registers exact 5 Palette commands with context-gated task commands", function()
@@ -1623,6 +1657,7 @@ test("SM07: ghost pane in pane_registry is evicted and open_session_for_card spa
 		agent = agent_override :: any,
 		worktree = prev_ports.worktree,
 		host = host_override :: any,
+		system = prev_ports.system,
 	})
 
 	local ok_sm07, sm07_err = pcall(function()

@@ -143,7 +143,8 @@ function cmd_session.prompt_and_pick_omp_session(
 					end
 				end
 			end)
-		end
+		end,
+		cmd_ports.host().timer()
 	)
 end
 

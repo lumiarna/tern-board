@@ -112,7 +112,12 @@ test("omp discovers main and worktree session directories and batch-parses head 
 	equal(discovered[2].worktree_branch, "A12", "2nd dir has worktree_branch A12")
 
 	-- Test `omp.list_sessions` with excluded UUID and single batch `head -n 1` call
-	local head_calls = 0
+	local mock_files: { [string]: string } = {
+		["/Users/test/.omp/agent/sessions/-Workspace-tern-board-.worktrunk-worktrees-A12/2026-11-08T11-00-00Z_33333333-3333-3333-3333-333333333333.jsonl"] = '{"type":"title","v":1,"title":"Worktree A12 Session"}\n',
+		["/Users/test/.omp/agent/sessions/-Workspace-tern-board/2026-11-08T09-00-00Z_22222222-2222-2222-2222-222222222222.jsonl"] = '{"type":"title","v":1,"title":"Main Repo Session"}\n',
+	}
+	local proc_calls = 0
+	local fs_read_calls = 0
 	local listed: { omp.OmpSessionInfo } = {}
 	omp.list_sessions(
 		"/Users/test/Workspace/tern-board",
@@ -122,21 +127,14 @@ test("omp discovers main and worktree session directories and batch-parses head 
 		function(dir: string): { string }
 			return mock_dirs[dir] or {}
 		end,
-		function(argv: { string }, _opts: any, cb: any)
-			head_calls += 1
-			equal(argv[1], "head", "uses head")
-			equal(argv[2], "-n", "uses -n")
-			equal(argv[3], "1", "uses 1")
-			local stdout = table.concat({
-				"==> " .. argv[4] .. " <==",
-				'{"type":"title","v":1,"title":"Worktree A12 Session"}',
-				"",
-				"==> " .. argv[5] .. " <==",
-				'{"type":"title","v":1,"title":"Main Repo Session"}',
-			}, "\n")
-			cb({ status = 0, stdout = stdout, stderr = "", timed_out = false }, nil)
+		function(_argv: { string }, _opts: any, _cb: any)
+			proc_calls += 1
 		end,
-		nil,
+		function(path: string, max_bytes: number?): string
+			fs_read_calls += 1
+			equal(max_bytes, const.HEADER_FAST_READ_MAX_BYTES, "L1 fast path enforces bounded 64 KiB fs_read")
+			return mock_files[path] or ""
+		end,
 		tern.json.decode,
 		nil,
 		function(sessions: { omp.OmpSessionInfo })
@@ -144,13 +142,14 @@ test("omp discovers main and worktree session directories and batch-parses head 
 		end
 	)
 
-	equal(head_calls, 1, "single batch head -n 1 process invocation")
+	equal(proc_calls, 0, "zero external head process invocations")
+	equal(fs_read_calls, 2, "reads bounded headers for 2 candidate sessions")
 	equal(#listed, 2, "2 candidate sessions returned (excluded 1)")
 	equal(listed[1].session_id, "33333333-3333-3333-3333-333333333333", "newest session first")
 	equal(listed[1].worktree_branch, "A12", "worktree branch preserved")
-	equal(listed[1].title, "Worktree A12 Session", "batch head title 1 parsed")
+	equal(listed[1].title, "Worktree A12 Session", "bounded fs_read title 1 parsed")
 	equal(listed[2].session_id, "22222222-2222-2222-2222-222222222222", "second newest session")
-	equal(listed[2].title, "Main Repo Session", "batch head title 2 parsed")
+	equal(listed[2].title, "Main Repo Session", "bounded fs_read title 2 parsed")
 end)
 
 -- 2. `draft` (SM05 & Core Invariant 10): Static snapshot frozen before omp spawn
@@ -1856,13 +1855,17 @@ test("orchestrator.heal_untitled_links_for_project batches head -n 1 and caches 
 	end
 
 	local proc_calls: { { string } } = {}
-	local function mock_proc_run(argv: { string }, _opts: any, cb: (any, any) -> ())
+	local function mock_proc_run(argv: { string }, _opts: any, _cb: (any, any) -> ())
 		table.insert(proc_calls, argv)
-		local out = "==> " .. p1 .. " <==\n"
-			.. '{"type":"title","v":1,"title":"Main Repo Title"}\n\n'
-			.. "==> " .. p2 .. " <==\n"
-			.. '{"type":"title","v":1,"title":"Worktree Title"}\n'
-		cb({ status = 0, stdout = out, stderr = "", timed_out = false }, nil)
+	end
+	local mock_files_heal: { [string]: string } = {
+		[p1] = '{"type":"title","v":1,"title":"Main Repo Title"}\n',
+		[p2] = '{"type":"title","v":1,"title":"Worktree Title"}\n',
+	}
+	local fs_read_heal_calls = 0
+	local function mock_fs_read(path: string, _max_bytes: number?): string
+		fs_read_heal_calls += 1
+		return mock_files_heal[path] or ""
 	end
 
 	local cfg: config.BoardConfig = {
@@ -1904,6 +1907,7 @@ test("orchestrator.heal_untitled_links_for_project batches head -n 1 and caches 
 	local mutations: { [string]: { title: string?, branch: string? } } = {}
 	orchestrator.heal_untitled_links_for_project(proj, nil, {
 		fs_list = mock_fs_list,
+		fs_read = mock_fs_read,
 		process_run = mock_proc_run,
 		json_decode = tern.json.decode,
 		mutate_card = function(_p, id_key, patch, _cx)
@@ -1919,9 +1923,8 @@ test("orchestrator.heal_untitled_links_for_project batches head -n 1 and caches 
 
 	command_env.cached_home = prev_home
 
-	equal(#proc_calls, 1, "all untitled links healed in a single batch head -n 1 process")
-	equal(proc_calls[1][1], "head", "batch command is head")
-	equal(#proc_calls[1], 5, "batch head receives -n 1 plus 2 unique paths")
+	equal(#proc_calls, 0, "all untitled links healed without external head process")
+	equal(fs_read_heal_calls, 2, "bounded fs_read invoked once per unique session file")
 	equal(list_counts[root_dir], 1, "sessions root dir listed only once")
 	equal(list_counts[main_dir], 1, "main session dir listed only once")
 	equal(list_counts[wt_dir], 1, "worktree session dir listed only once")
@@ -1945,17 +1948,14 @@ test("orchestrator.heal_untitled_links_for_project yields across timer slices wh
 	local total_links = 23
 	local files: { string } = {}
 	local src_map: { [string]: any } = {}
-	local head_chunks: { string } = {}
+	local files_by_path: { [string]: string } = {}
 
 	for i = 1, total_links do
 		local sid = string.format("019d0000-0000-7000-8000-%012d", i)
 		local fname = string.format("2026-11-10T10-%02d-00-000Z_%s.jsonl", i, sid)
 		local fpath = main_dir .. "/" .. fname
 		table.insert(files, fname)
-		table.insert(
-			head_chunks,
-			"==> " .. fpath .. " <==\n" .. string.format('{"type":"title","v":1,"title":"Healed %d"}\n', i)
-		)
+		files_by_path[fpath] = string.format('{"type":"title","v":1,"title":"Healed %d"}\n', i)
 		local id_key = "a" .. tostring(i)
 		src_map[id_key] = {
 			path = cwd .. "/notes.md",
@@ -1998,9 +1998,11 @@ test("orchestrator.heal_untitled_links_for_project yields across timer slices wh
 			end
 			error("no such dir: " .. dir)
 		end,
-		process_run = function(_argv: { string }, _opts: any, cb: (any, any) -> ())
+		fs_read = function(p: string): string
+			return files_by_path[p] or ""
+		end,
+		process_run = function(_argv: { string }, _opts: any, _cb: (any, any) -> ())
 			proc_calls += 1
-			cb({ status = 0, stdout = table.concat(head_chunks, "\n"), stderr = "", timed_out = false }, nil)
 		end,
 		json_decode = tern.json.decode,
 		now_ms = function()
@@ -2040,7 +2042,7 @@ test("orchestrator.heal_untitled_links_for_project yields across timer slices wh
 
 	command_env.cached_home = prev_home
 
-	equal(proc_calls, 1, "23 untitled links still use a single batch head -n 1 process")
+	equal(proc_calls, 0, "23 untitled links healed with zero external head processes")
 	assert(#slice_counts >= 5, "mutations yielded across multiple timer slices")
 	equal(slice_counts[1], 5, "first slice capped at 5 mutations")
 	equal(slice_counts[2], 2, "second slice yielded early after hitting SLICE_MS (20ms >= 18ms)")
@@ -2070,7 +2072,7 @@ test("heal_untitled_links_for_project does not re-insert a session unlinked duri
 
 	local total_links = 7
 	local files: { string } = {}
-	local head_chunks: { string } = {}
+	local files_by_path: { [string]: string } = {}
 	local sids: { string } = {}
 	local note_path = tmp_root .. "/notes.md"
 	local note_lines: { string } = {}
@@ -2081,10 +2083,7 @@ test("heal_untitled_links_for_project does not re-insert a session unlinked duri
 		local fname = string.format("2026-11-10T12-%02d-00-000Z_%s.jsonl", i, sid)
 		local fpath = main_dir .. "/" .. fname
 		table.insert(files, fname)
-		table.insert(
-			head_chunks,
-			"==> " .. fpath .. " <==\n" .. string.format('{"type":"title","v":1,"title":"Healed %d"}\n', i)
-		)
+		files_by_path[fpath] = string.format('{"type":"title","v":1,"title":"Healed %d"}\n', i)
 		table.insert(note_lines, string.format("- [/] Task %d 🆔 A%d", i, i))
 		table.insert(note_lines, "  " .. const.CHAT_EMOJI .. " " .. sid)
 	end
@@ -2111,9 +2110,10 @@ test("heal_untitled_links_for_project does not re-insert a session unlinked duri
 			end
 			error("no such dir: " .. dir)
 		end,
-		process_run = function(_argv: { string }, _opts: any, cb: (any, any) -> ())
-			cb({ status = 0, stdout = table.concat(head_chunks, "\n"), stderr = "", timed_out = false }, nil)
+		fs_read = function(p: string): string
+			return files_by_path[p] or ""
 		end,
+		process_run = function(_argv: { string }, _opts: any, _cb: (any, any) -> ()) end,
 		json_decode = tern.json.decode,
 		timer = function(_ms: number, fn: (any) -> ())
 			table.insert(pending_timers, fn)
@@ -2198,11 +2198,21 @@ test("draft manager deduplicates concurrent in-flight title probes on rapid on_t
 	local sid = "019d0000-0000-7000-8000-000000000099"
 	local fname = "2026-11-10T11-00-00-000Z_" .. sid .. ".jsonl"
 	local dir_files: { string } = {}
-	local pending_cbs: { (any, any) -> () } = {}
+	local pending_cbs: { (title: string?, cb_cx: any) -> () } = {}
 	local title_updates: { string } = {}
 	local timers: { () -> () } = {}
 
+	local async_sessions = {
+		snapshot_session_files = omp.snapshot_session_files,
+		find_new_session_file = omp.find_new_session_file,
+		read_session_header = omp.read_session_header,
+		read_first_line_title = function(_path: string, _pr: any, _fr: any, _jd: any, on_done: (string?, any) -> ())
+			table.insert(pending_cbs, on_done)
+		end,
+	}
+
 	local mgr = draft.new_manager({
+		agent_sessions = async_sessions :: any,
 		host = {
 			fs_list = function(_d: string): { string }
 				return dir_files
@@ -2210,9 +2220,7 @@ test("draft manager deduplicates concurrent in-flight title probes on rapid on_t
 			fs_read = function(_p: string): string
 				return '{"type":"session","id":"' .. sid .. '"}'
 			end,
-			process_run = function(_argv: { string }, _opts: any, cb: (any, any) -> ())
-				table.insert(pending_cbs, cb)
-			end,
+			process_run = function(_argv: { string }, _opts: any, _cb: (any, any) -> ()) end,
 			json_decode = tern.json.decode,
 			now_ms = function()
 				return 1000
@@ -2249,20 +2257,20 @@ test("draft manager deduplicates concurrent in-flight title probes on rapid on_t
 	assert(#timers >= 1, "discovery poll timer scheduled")
 	timers[#timers]()
 
-	-- Fire 3 rapid events while the first `head -n 1` is still in flight
+	-- Fire 3 rapid events while the first async title probe is still in flight
 	mgr:on_title({ pane = 501, title = "t1" }, nil)
 	mgr:on_agent_state({ pane = 501, new = "idle" }, nil)
 	mgr:on_title({ pane = 501, title = "t2" }, nil)
-	equal(#pending_cbs, 1, "only one in-flight head -n 1 probe spawned while pending")
+	equal(#pending_cbs, 1, "only one in-flight async title probe spawned while pending")
 
 	-- First probe returns no title yet -> clears inflight flag so next event can retry
-	pending_cbs[1]({ status = 0, stdout = '{"type":"session","id":"' .. sid .. '"}\n', stderr = "", timed_out = false }, nil)
+	pending_cbs[1](nil, nil)
 	equal(#title_updates, 0, "no title updated yet")
 
 	-- Second probe succeeds and transitions to Linked_Titled
 	mgr:on_title({ pane = 501, title = "t3" }, nil)
 	equal(#pending_cbs, 2, "next event after inflight completion spawns a new probe")
-	pending_cbs[2]({ status = 0, stdout = '{"type":"title","v":1,"title":"Healed Async Title"}\n', stderr = "", timed_out = false }, nil)
+	pending_cbs[2]("Healed Async Title", nil)
 	equal(#title_updates, 1, "title updated once")
 	equal(title_updates[1], "Healed Async Title", "healed title matches")
 end)
@@ -3125,6 +3133,10 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 		end,
 		run_project_scan = function() end,
 		draft_manager = nil :: any,
+		fs_read = function(path: string, max_bytes: number?): string
+			head_calls += 1
+			return tern.fs.read(path, max_bytes)
+		end,
 		process_run = function(argv: { string }, _opts: any, cb: any)
 			if argv[2] == "inspect" then
 				cb({
@@ -3138,18 +3150,13 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 					stderr = "",
 					timed_out = false,
 				}, fake_cx)
-			elseif argv[1] == "head" then
-				head_calls += 1
-				local path = argv[4]
-				local data = tern.fs.read(path)
-				cb({ status = 0, stdout = data, stderr = "", timed_out = false }, fake_cx)
 			end
 		end,
 	})
 
 	-- 1. Probe migrates T1 in-place from old_sid_1 -> new_sid_1, and ignores parentSession-only fork_sid_2
 	commands.probe_all_agent_pane_links(fake_cx, true)
-	equal(head_calls, 2, "head called once per unlinked pane on first probe")
+	equal(head_calls, 2, "bounded fs_read called once per unlinked pane on first probe")
 	equal(command_env.panes.linked_task_by_pane[9201], "T1", "continuation pane 9201 linked to T1")
 	equal(command_env.panes.live_panes[old_sid_1:lower()], nil, "old session ID evicted from live_panes")
 	equal(command_env.panes.live_panes[new_sid_1:lower()], 9201, "new continuation session ID bound in live_panes")
@@ -3210,6 +3217,14 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 		end,
 		run_project_scan = function() end,
 		draft_manager = nil :: any,
+		fs_read = function(path: string, max_bytes: number?): string
+			retry_head_calls += 1
+			if fail_head_once then
+				fail_head_once = false
+				error("transient read error")
+			end
+			return tern.fs.read(path, max_bytes)
+		end,
 		process_run = function(argv: { string }, _opts: any, cb: any)
 			if argv[2] == "inspect" then
 				cb({
@@ -3222,25 +3237,18 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 					stderr = "",
 					timed_out = false,
 				}, fake_cx)
-			elseif argv[1] == "head" then
-				retry_head_calls += 1
-				if fail_head_once then
-					fail_head_once = false
-					cb({ status = -1, stdout = "", stderr = "timeout", timed_out = true }, fake_cx)
-				else
-					local data = tern.fs.read(argv[4])
-					cb({ status = 0, stdout = data, stderr = "", timed_out = false }, fake_cx)
-				end
+			else
+				cb({ status = -1, stdout = "", stderr = "timeout", timed_out = true }, fake_cx)
 			end
 		end,
 	})
 
 	commands.probe_agent_pane_link(fake_cx, 9202, true)
-	equal(retry_head_calls, 1, "first attempt ran head and timed out")
-	equal(command_env.panes.linked_task_by_pane[9202], nil, "pane 9202 remains unlinked after timeout")
+	equal(retry_head_calls, 1, "first attempt ran bounded fs_read and hit transient error")
+	equal(command_env.panes.linked_task_by_pane[9202], nil, "pane 9202 remains unlinked after read error")
 
 	commands.probe_agent_pane_link(fake_cx, 9202, true)
-	equal(retry_head_calls, 2, "second probe retried head after transient timeout")
+	equal(retry_head_calls, 2, "second probe retried bounded fs_read after transient error")
 	equal(command_env.panes.linked_task_by_pane[9202], "T2", "pane 9202 linked to T2 after retry succeeds")
 	equal(command_env.panes.live_panes[new_sid_2:lower()], 9202, "new_sid_2 bound in live_panes after retry")
 
@@ -3307,8 +3315,7 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 		f_chain_3,
 		'{"type":"session","id":"' .. sid_chain_3 .. '","continuationOf":"' .. sid_chain_2 .. '","cwd":"' .. repo .. '"}\n'
 	)
-	local deferred_heads: { () -> () } = {}
-	local chain_head_calls = 0
+	local chain_read_calls = 0
 	commands.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
@@ -3318,38 +3325,34 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 		end,
 		run_project_scan = function() end,
 		draft_manager = nil :: any,
+		fs_read = function(path: string, max_bytes: number?): string
+			chain_read_calls += 1
+			return tern.fs.read(path, max_bytes)
+		end,
 		process_run = function(argv: { string }, _opts: any, cb: any)
 			if argv[2] == "inspect" then
 				cb({
 					status = 0,
 					stdout = tern.json.encode({
 						panes = {
-							{ pane = 9201, omp_session_file = f_chain_2 },
+							-- 故意让 S3 排在 S2 之前被探测：S3 先缓存 `continuationOf=S2` 但无法迁，随后 S2 迁移 T1
 							{ pane = 9202, omp_session_file = f_chain_3 },
+							{ pane = 9201, omp_session_file = f_chain_2 },
 						},
 					}),
 					stderr = "",
 					timed_out = false,
 				}, fake_cx)
-			elseif argv[1] == "head" then
-				chain_head_calls += 1
-				local path = argv[4]
-				table.insert(deferred_heads, function()
-					cb({ status = 0, stdout = tern.fs.read(path), stderr = "", timed_out = false }, fake_cx)
-				end)
 			end
 		end,
 	})
 	commands.probe_all_agent_pane_links(fake_cx, true)
-	equal(chain_head_calls, 2, "both S2 and S3 queued head once")
-	-- Fire S3 callback FIRST (S2 not on board yet), then S2 callback (migrates T1: new_sid_1 -> sid_chain_2)
-	deferred_heads[2]()
+	equal(chain_read_calls, 2, "both S3 and S2 read header once")
 	equal(command_env.panes.linked_task_by_pane[9202], nil, "S3 cannot migrate before S2 lands on T1")
-	deferred_heads[1]()
 	equal(command_env.panes.linked_task_by_pane[9201], "T1", "S2 migrates T1 from new_sid_1 -> sid_chain_2")
-	-- Next probe uses cached S3 header (no extra `head`) and migrates T1: sid_chain_2 -> sid_chain_3
+	-- Next probe uses cached S3 header (no extra `fs_read`) and migrates T1: sid_chain_2 -> sid_chain_3
 	commands.probe_agent_pane_link(fake_cx, 9202, true)
-	equal(chain_head_calls, 2, "S3 migration reuses cached continuationOf without re-running head")
+	equal(chain_read_calls, 2, "S3 migration reuses cached continuationOf without re-reading file")
 	equal(command_env.panes.linked_task_by_pane[9202], "T1", "S3 migrates T1 after S2 landed")
 
 	state.projects_by_pid = prev_by_pid
@@ -4936,17 +4939,27 @@ test("agent_probe forwards omp_session_file to Discovering draft (never Composin
 	pcall(tern.fs.remove, tmp_root)
 end)
 
-test("SM05 60s untitled fallback timer awaits async head -n 1 completion before expiring entry", function()
+test("SM05 60s untitled fallback timer awaits async title probe completion before expiring entry", function()
 	local sdir = "/tmp/fake-omp-async-fb"
 	local sid = "77777777-8888-9999-aaaa-bbbbbbbbbbbb"
 	local fname = "2026-12-20T12-00-00Z_" .. sid .. ".jsonl"
 	local dir_files = {}
-	local pending_cbs: { (any, any) -> () } = {}
+	local pending_cbs: { (title: string?, cb_cx: any) -> () } = {}
 	local timers: { { ms: number, fn: (any) -> () } } = {}
 	local title_updates: { string } = {}
 	local last_persisted: { [string]: any }? = nil
 
+	local async_sessions = {
+		snapshot_session_files = omp.snapshot_session_files,
+		find_new_session_file = omp.find_new_session_file,
+		read_session_header = omp.read_session_header,
+		read_first_line_title = function(_path: string, _pr: any, _fr: any, _jd: any, on_done: (string?, any) -> ())
+			table.insert(pending_cbs, on_done)
+		end,
+	}
+
 	local mgr = draft.new_manager({
+		agent_sessions = async_sessions :: any,
 		host = {
 			fs_list = function(_d: string): { string }
 				return dir_files
@@ -4954,9 +4967,7 @@ test("SM05 60s untitled fallback timer awaits async head -n 1 completion before 
 			fs_read = function(_p: string): string
 				return '{"type":"session","id":"' .. sid .. '"}\n'
 			end,
-			process_run = function(_argv: { string }, _opts: any, cb: (any, any) -> ())
-				table.insert(pending_cbs, cb)
-			end,
+			process_run = function(_argv: { string }, _opts: any, _cb: (any, any) -> ()) end,
 			json_decode = tern.json.decode,
 			now_ms = function()
 				return 1000
@@ -4997,20 +5008,17 @@ test("SM05 60s untitled fallback timer awaits async head -n 1 completion before 
 
 	local fb_timer = timers[#timers]
 	equal(fb_timer.ms, 60000, "60s fallback timer armed for Linked_Untitled")
-	fb_timer.fn(nil) -- triggers async head -n 1; MUST NOT drop entry before callback returns
-	equal(#pending_cbs, 1, "60s fallback spawned async head -n 1")
+	fb_timer.fn(nil) -- triggers async title probe; MUST NOT drop entry before callback returns
+	equal(#pending_cbs, 1, "60s fallback spawned async title probe")
 	assert(
 		last_persisted ~= nil and last_persisted["601"] ~= nil,
 		"entry remains persisted while async 60s fallback probe is in flight"
 	)
 
 	-- Async callback returns healed title -> must commit title update and clean KV
-	pending_cbs[1](
-		{ status = 0, stdout = '{"type":"title","v":1,"title":"Recovered At 60s"}\n', stderr = "", timed_out = false },
-		nil
-	)
+	pending_cbs[1]("Recovered At 60s", nil)
 	equal(#title_updates, 1, "async 60s fallback delivered healed title")
-	equal(title_updates[1], "Recovered At 60s", "healed title matches async stdout")
+	equal(title_updates[1], "Recovered At 60s", "healed title matches async callback")
 	equal(last_persisted, nil, "KV cleared after async title heal")
 
 	-- Case 2: Async 60s fallback returns untitled -> must clean entry and KV after callback completes
@@ -5032,7 +5040,7 @@ test("SM05 60s untitled fallback timer awaits async head -n 1 completion before 
 		last_persisted ~= nil and last_persisted["602"] ~= nil,
 		"second entry stays persisted until async probe completes"
 	)
-	pending_cbs[2]({ status = 0, stdout = '{"type":"session","id":"88888888-8888-9999-aaaa-bbbbbbbbbbbb"}\n', stderr = "", timed_out = false }, nil)
+	pending_cbs[2](nil, nil)
 	equal(last_persisted, nil, "KV cleared after async 60s miss")
 	mgr:on_title({ pane = 602, title = "Late Title After Expiry" }, nil)
 	equal(#pending_cbs, 2, "expired entry no longer triggers probes on subsequent title events")

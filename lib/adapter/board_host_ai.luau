@@ -474,11 +474,15 @@ function M.start_ai_prioritize(st: BlockState, cx: BlockCx)
 	local candidates = sel.cards
 	local prompt = board_ai.build_prompt(candidates, host_sync.today_iso(), st.project_name, st.ai_guidance)
 	local ports = host_sync.get_ports()
-	local home = host_sync.get_env("HOME") or ports.home()
-	local path_env = host_sync.get_env("PATH")
-	local omp_bin = ports.resolve_omp_executable(home, path_env, host_sync.fs_exists)
-	local env = ports.build_exec_env(home, path_env)
-	local argv = board_ai.build_omp_argv(omp_bin, prompt)
+	local sys = ports.system
+	local home = sys.home_dir()
+	if home == "" then
+		home = ports.home()
+	end
+	local path_env = sys.path_env()
+	local omp_bin = sys.resolve_executable("omp", path_env, host_sync.fs_exists, home) or "omp"
+	local env = sys.build_exec_env(path_env, home)
+	local argv = sys.wrap_exec_argv(board_ai.build_omp_argv(omp_bin, prompt))
 
 	local candidate_ids: { string } = {}
 	for _, c in ipairs(candidates) do

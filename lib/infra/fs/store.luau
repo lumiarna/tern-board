@@ -159,7 +159,7 @@ end
 function store.write_text(path: string, content: string, custom_ops: FsOps?): (boolean, string?)
 	local ops = resolve_ops(custom_ops)
 	local parent = paths.parent_dir(path)
-	if parent and parent ~= "" and parent ~= "." then
+	if parent and parent ~= "" and parent ~= "." and not paths.is_root(parent) then
 		pcall(ops.mkdir, parent)
 	end
 	local ok, err = pcall(ops.write, path, content)

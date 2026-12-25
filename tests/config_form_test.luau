@@ -460,8 +460,7 @@ test("board_host config_editor end-to-end flow: missing -> edit -> dirty close g
 			missing = false
 			return true, nil
 		end,
-		resolve_omp_executable = function() return "omp" end,
-		build_exec_env = function() return {} end,
+		system = require("../lib/infra/platform/system").create({ os_name = "macos" }),
 		get_project_tasks_snapshot = function(pid: string, root: string?)
 			return {
 				pid = pid,
@@ -634,8 +633,7 @@ test("external config fix via subscribe_tasks callback exits inline config edito
 		end,
 		read_json = function() return nil, nil end,
 		write_json = function() return true, nil end,
-		resolve_omp_executable = function() return "omp" end,
-		build_exec_env = function() return {} end,
+		system = require("../lib/infra/platform/system").create({ os_name = "macos" }),
 		subscribe_tasks = function(listener: (pid: string) -> ())
 			subscribed_listener = listener
 		end,
@@ -723,8 +721,7 @@ test("path existence check defers until blur or add-scan-path instead of while t
 		end,
 		read_json = function() return nil, nil end,
 		write_json = function() return true, nil end,
-		resolve_omp_executable = function() return "omp" end,
-		build_exec_env = function() return {} end,
+		system = require("../lib/infra/platform/system").create({ os_name = "macos" }),
 		get_project_tasks_snapshot = function(pid: string, root: string?)
 			return {
 				pid = pid,
@@ -848,8 +845,7 @@ test("R-06: config overlay protocol uses = actions, board.ed-wrap-row, and stand
 		end,
 		read_json = function() return nil, nil end,
 		write_json = function() return true, nil end,
-		resolve_omp_executable = function() return "omp" end,
-		build_exec_env = function() return {} end,
+		system = require("../lib/infra/platform/system").create({ os_name = "macos" }),
 		get_project_tasks_snapshot = function(pid: string, root: string?)
 			return {
 				pid = pid,

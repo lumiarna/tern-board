@@ -417,7 +417,7 @@ function config.find_project_root(start_path: string, fs_exists: (string) -> boo
 		return nil
 	end
 	local norm = path_util.normalize(start_path)
-	if norm == "" or norm == "." or norm == "/" then
+	if norm == "" or norm == "." or path_util.is_root(norm) then
 		return nil
 	end
 	local cfg_path = path_util.config_in_cwd(norm)
@@ -600,11 +600,11 @@ function config.is_valid_auto_init_dir(
 		return false, "Working directory is empty"
 	end
 	local norm = path_util.normalize(trimmed)
-	if norm == "" or norm == "." or norm == "/" then
-		return false, "Cannot initialize a board in root directory '/'"
+	if norm == "" or norm == "." or path_util.is_root(norm) then
+		return false, "Cannot initialize a board in root directory '" .. norm .. "'"
 	end
 	local norm_home = if home ~= "" then path_util.normalize(home) else ""
-	if norm_home ~= "" and norm == norm_home then
+	if norm_home ~= "" and path_util.paths_equal(norm, norm_home) then
 		return false, "Cannot auto-initialize a board directly in $HOME (" .. norm_home .. ")"
 	end
 	local ok, exists = pcall(fs_exists, norm)
@@ -745,7 +745,7 @@ function config.match_agent_cwd_to_board(cfg: BoardConfig, raw_cwd: string?): Ag
 		return NO_AGENT_MATCH
 	end
 	local norm_cwd = path_util.normalize(text.trim(raw_cwd))
-	if norm_cwd == "" or norm_cwd == "." or norm_cwd == "/" then
+	if norm_cwd == "" or norm_cwd == "." or path_util.is_root(norm_cwd) then
 		return NO_AGENT_MATCH
 	end
 

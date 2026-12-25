@@ -632,7 +632,7 @@ end
 
 local function check_parent_dir_exists(target_path: string, cb: SourceSyncCallbacks): (boolean, string?)
 	local parent = path_util.parent_dir(target_path)
-	if not parent or parent == "" or parent == "." or parent == "/" then
+	if not parent or parent == "" or parent == "." or path_util.is_root(parent) then
 		return true, nil
 	end
 	if cb.is_existing_dir ~= nil then

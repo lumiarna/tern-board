@@ -228,8 +228,7 @@ local function enqueue_directory_item(
 		walk.dir_count += 1
 		for _, name in ipairs(entries_or_err) do
 			if not const.SKIP_DIRS[name] and name:sub(1, 1) ~= "." then
-				local child = if item.path == "/" then "/" .. name else item.path .. "/" .. name
-				local norm_child = path_util.normalize(child)
+				local norm_child = path_util.join(item.path, name)
 				local lower_name = name:lower()
 				if lower_name:sub(-3) == ".md" then
 					local child_key = canonical_path_key(norm_child, walk.realpath, walk.case_insensitive_fs)

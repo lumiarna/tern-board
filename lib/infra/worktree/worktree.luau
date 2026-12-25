@@ -74,7 +74,7 @@ export type PendingWtMergeRecord = {
 
 export type WtStreamExecOptions<C> = {
 	cwd: string,
-	env: { [string]: string },
+	env: { [string]: string }?,
 	timeout_ms: number,
 	process_spawn: WtProcessSpawner<C>?,
 	process_run: WtProcessRunner<C>?,
@@ -86,8 +86,8 @@ export type WtStreamExecOptions<C> = {
 export type MergeCardWorktreeDeps<C> = {
 	wt_bin: string,
 	repo_cwd: string,
-	home: string,
-	path_env: string?,
+	env: { [string]: string }?,
+	wrap_exec_argv: ((argv: { string }) -> { string })?,
 	process_run: WtProcessRunner<C>?,
 	process_spawn: WtProcessSpawner<C>?,
 	timer: WtTimerFn<C>?,
@@ -113,133 +113,6 @@ function worktree.validate_branch_input(raw: string): (string?, string?)
 	return trimmed, nil
 end
 
-local function known_bin_dirs(home: string): { string }
-	local norm_home = path_util.normalize(home)
-	local dirs: { string } = {
-		"/opt/homebrew/bin",
-		"/opt/homebrew/sbin",
-		"/usr/local/bin",
-		"/usr/local/sbin",
-	}
-	if norm_home ~= "" and norm_home ~= "/" then
-		for _, rel in ipairs({
-			"/.local/share/fnm/aliases/default/bin",
-			"/Library/pnpm",
-			"/Library/pnpm/bin",
-			"/.bun/bin",
-			"/.volta/bin",
-			"/.asdf/shims",
-			"/.local/share/mise/shims",
-			"/.cargo/bin",
-			"/.local/bin",
-			"/bin",
-		}) do
-			table.insert(dirs, norm_home .. rel)
-		end
-	end
-	return dirs
-end
-
-local function split_path_env(path_env: string?): { string }
-	local out: { string } = {}
-	if type(path_env) ~= "string" or path_env == "" then
-		return out
-	end
-	for entry in path_env:gmatch("[^:]+") do
-		local trimmed = text.trim(entry)
-		if trimmed ~= "" then
-			table.insert(out, path_util.normalize(trimmed))
-		end
-	end
-	return out
-end
-
-local function join_bin_path(dir: string, bin_name: string): string
-	return (if dir == "/" then "" else dir) .. "/" .. bin_name
-end
-
--- 统一的可执行文件候选查找器（去重并按候选顺序探测 `fs_exists`）
-local function find_first_existing_executable(
-	candidates: { string },
-	fs_exists: (string) -> boolean
-): string?
-	local checked: { [string]: boolean } = {}
-	for _, cand in ipairs(candidates) do
-		if cand ~= "" and not checked[cand] then
-			checked[cand] = true
-			local ok, exists = pcall(fs_exists, cand)
-			if ok and exists then
-				return cand
-			end
-		end
-	end
-	return nil
-end
-
-local function collect_standard_bin_candidates(bin_name: string, home: string, path_env: string?): { string }
-	local candidates: { string } = {}
-	for _, dir in ipairs(split_path_env(path_env)) do
-		table.insert(candidates, join_bin_path(dir, bin_name))
-	end
-	for _, dir in ipairs(known_bin_dirs(home)) do
-		table.insert(candidates, join_bin_path(dir, bin_name))
-	end
-	return candidates
-end
-
-function worktree.resolve_wt_executable(
-	home: string,
-	path_env: string?,
-	fs_exists: (string) -> boolean
-): string?
-	return find_first_existing_executable(collect_standard_bin_candidates("wt", home, path_env), fs_exists)
-end
-
-function worktree.resolve_tern_executable(
-	home: string,
-	path_env: string?,
-	fs_exists: (string) -> boolean
-): string
-	local candidates: { string } = { "/Applications/Tern.app/Contents/MacOS/tern" }
-	if home ~= "" then
-		local norm_home = path_util.normalize(home)
-		table.insert(candidates, norm_home .. "/.local/bin/tern")
-		table.insert(candidates, norm_home .. "/bin/tern")
-	end
-	for _, dir in ipairs(split_path_env(path_env)) do
-		table.insert(candidates, join_bin_path(dir, "tern"))
-	end
-	return find_first_existing_executable(candidates, fs_exists) or "tern"
-end
-
-function worktree.resolve_omp_executable(
-	home: string,
-	path_env: string?,
-	fs_exists: (string) -> boolean
-): string
-	return find_first_existing_executable(collect_standard_bin_candidates("omp", home, path_env), fs_exists) or "omp"
-end
-
-function worktree.build_wt_env(home: string, path_env: string?): { [string]: string }
-	local seen: { [string]: boolean } = {}
-	local dirs: { string } = {}
-	local function add_dir(d: string)
-		if d ~= "" and not seen[d] then
-			seen[d] = true
-			table.insert(dirs, d)
-		end
-	end
-	for _, d in ipairs(split_path_env(path_env)) do
-		add_dir(d)
-	end
-	for _, d in ipairs(known_bin_dirs(home)) do
-		add_dir(d)
-	end
-	for _, sys_dir in ipairs({ "/usr/bin", "/bin", "/usr/sbin", "/sbin" }) do
-		add_dir(sys_dir)
-	end
-	return { PATH = table.concat(dirs, ":") }
-end
 
 function worktree.build_wt_create_argv(wt_bin: string, branch: string): { string }
 	return { wt_bin, "switch", "--create", branch, "--no-cd", "--format", "json", "-y" }
@@ -478,14 +351,14 @@ function worktree.is_main_worktree(
 		return false
 	end
 	local norm_wt = path_util.normalize(text.trim(wt_path))
-	if norm_wt == "" or norm_wt == "/" or norm_wt == "." then
+	if norm_wt == "" or norm_wt == "." or path_util.is_root(norm_wt) then
 		return false
 	end
 	if worktree.is_path_inside_worktree(base_cwd, norm_wt) then
 		return true
 	end
 	if fs_exists ~= nil then
-		local ok, has_git_head = pcall(fs_exists, norm_wt .. "/.git/HEAD")
+		local ok, has_git_head = pcall(fs_exists, path_util.join(norm_wt, ".git/HEAD"))
 		if ok and has_git_head then
 			return true
 		end
@@ -755,8 +628,9 @@ function worktree.merge_worktree_for_card<C>(
 		return
 	end
 
-	local env = worktree.build_wt_env(deps.home, deps.path_env)
-	local merge_argv = worktree.build_wt_merge_argv(deps.wt_bin, clean_branch, deps.repo_cwd)
+	local env = deps.env
+	local raw_merge_argv = worktree.build_wt_merge_argv(deps.wt_bin, clean_branch, deps.repo_cwd)
+	local merge_argv = if deps.wrap_exec_argv ~= nil then deps.wrap_exec_argv(raw_merge_argv) else raw_merge_argv
 	local in_wt_call = true
 	worktree.exec_wt_streaming(
 		merge_argv,
@@ -785,7 +659,7 @@ function worktree.merge_worktree_for_card<C>(
 				-- 二次确定性校验：疑似 `already_absent` 时若 `refs/heads/<branch>` 仍存在，绝不弃置未合入分支。
 				if parsed.outcome == "already_absent" and deps.process_run ~= nil and deps.repo_cwd ~= "" then
 					local git_settled = false
-					local git_argv = {
+					local raw_git_argv = {
 						"git",
 						"-C",
 						deps.repo_cwd,
@@ -794,6 +668,7 @@ function worktree.merge_worktree_for_card<C>(
 						"--quiet",
 						"refs/heads/" .. clean_branch,
 					}
+					local git_argv = if deps.wrap_exec_argv ~= nil then deps.wrap_exec_argv(raw_git_argv) else raw_git_argv
 					local ok_git = pcall(
 						deps.process_run,
 						git_argv,
@@ -905,26 +780,6 @@ function worktree.remove_pending_merge(
 	map[key] = nil
 	setter(const.KV_WT_PENDING_MERGES, if next(map) ~= nil then map else nil)
 	return existing
-end
-
-function worktree.is_ps_wt_merge_process(ps_stdout: string, expected_branch: string?): boolean
-	if type(ps_stdout) ~= "string" or ps_stdout == "" then
-		return false
-	end
-	local trimmed = text.trim(ps_stdout)
-	if trimmed == "" then
-		return false
-	end
-	local has_wt = trimmed:match("^wt%s") ~= nil
-		or trimmed:match("/wt%s") ~= nil
-		or trimmed:match("%swt%s") ~= nil
-	if not has_wt or trimmed:find("merge", 1, true) == nil then
-		return false
-	end
-	if type(expected_branch) == "string" and expected_branch ~= "" then
-		return trimmed:find(expected_branch, 1, true) ~= nil
-	end
-	return true
 end
 
 return worktree

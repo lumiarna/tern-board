@@ -140,12 +140,14 @@ local function paste_prompt_to_pane(
 	cb: (ok: boolean, next_cx: WindowCx?) -> ()
 )
 	local host = cmd_ports.host()
-	local tern_bin = cmd_ports.worktree().resolve_tern_executable(host.cached_home(), host.cached_shell_path(), tern.fs.exists)
-	local argv = orchestrator.build_paste_argv(tern_bin, pane_id, prompt_text)
+	local sys = cmd_ports.system()
+	local tern_bin = sys.resolve_executable("tern", host.cached_shell_path(), tern.fs.exists, host.cached_home()) or "tern"
+	local env = sys.build_exec_env(host.cached_shell_path(), host.cached_home())
+	local argv = sys.wrap_exec_argv(orchestrator.build_paste_argv(tern_bin, pane_id, prompt_text))
 	local ok_spawn = pcall(
 		tern.process.run,
 		argv,
-		{ timeout_ms = 5000 },
+		{ env = env, timeout_ms = 5000 },
 		function(res: ProcessResult, next_cx: WindowCx?)
 			cb(res.status == 0, next_cx)
 		end
@@ -476,7 +478,17 @@ function orchestrator.heal_untitled_links_for_project(
 		json_decode = json_decode_fn,
 		now_ms = now_fn,
 		resolve_jsonl_paths_batch = agent_port.resolve_jsonl_paths_batch :: any,
-		read_first_line_titles_batch = agent_port.read_first_line_titles_batch :: any,
+		read_first_line_titles_batch = function(paths_list: { string }, pr: any, fr: any, jd: any, init_cx: any, on_done: any)
+			agent_port.read_first_line_titles_batch(
+				paths_list,
+				pr,
+				fr,
+				jd,
+				init_cx,
+				on_done,
+				if custom_deps == nil then timer_fn else nil
+			)
+		end,
 		apply_updates = function(updates, heal_cx)
 			apply_title_heal_updates_sliced(proj, updates, heal_cx :: WindowCx?, mutate_fn, now_fn, timer_fn)
 		end,
@@ -950,19 +962,9 @@ local function load_persisted_projects(initial_cx: WindowCx?, on_complete: ((cx:
 end
 
 local function refresh_login_shell_path()
-	pcall(
-		tern.process.run,
-		{ "/bin/zsh", "-lc", 'printf "%s" "$PATH"' },
-		{ timeout_ms = 5000 },
-		function(res: ProcessResult, _cx: WindowCx?)
-			if res.status == 0 and res.stdout ~= "" then
-				local trimmed = text.trim(res.stdout)
-				if trimmed ~= "" then
-					cmd_ports.host().set_cached_shell_path(trimmed)
-				end
-			end
-		end
-	)
+	cmd_ports.system().refresh_login_path(tern.process.run :: any, function(path_env: string)
+		cmd_ports.host().set_cached_shell_path(path_env)
+	end)
 end
 
 -- ============================================================================
@@ -1448,17 +1450,16 @@ local function reconcile_single_pending_merge(
 	local elapsed = if raw_delta < -60000 then const.WT_REMOVE_TIMEOUT_MS else math.max(0, raw_delta)
 	local in_sync_call = true
 
-	local ok_ps = pcall(
-		proc_run,
-		{ "/bin/ps", "-p", pid_str, "-o", "args=" },
-		{ timeout_ms = 3000 },
-		function(ps_res: cmd_ports.WtProcessResult, ps_cx: WindowCx?)
+	local expected_tokens = if branch_i ~= "" then { "wt", "merge", branch_i } else { "wt", "merge" }
+	local ok_ps = cmd_ports.system().check_process_alive(
+		rec.pid,
+		expected_tokens,
+		proc_run :: any,
+		function(proc_alive: boolean, ps_cx: WindowCx?)
 			if wt_port.load_pending_merges(kv_get)[pid_str] == nil then
 				return
 			end
-			local is_alive = ps_res.status == 0
-				and wt_port.is_ps_wt_merge_process(ps_res.stdout or "", branch_i)
-				and elapsed < const.WT_REMOVE_TIMEOUT_MS
+			local is_alive = proc_alive and elapsed < const.WT_REMOVE_TIMEOUT_MS
 
 			if is_alive then
 				local remaining_ms = math.max(1000, const.WT_REMOVE_TIMEOUT_MS - elapsed)

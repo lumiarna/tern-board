@@ -18,7 +18,7 @@ type MigrationContext = {
 	src_jsonl: string,
 	archive_path: string,
 	omp_bin: string,
-	env: { [string]: string },
+	env: { [string]: string }?,
 	owner_id: string,
 }
 
@@ -162,7 +162,7 @@ local function handle_unpack_failure(mctx: MigrationContext, u_cx: WindowCx?)
 
 	local ok_restore = pcall(
 		cmd_ports.host().process_run(),
-		{ mctx.omp_bin, "session", "unpack", mctx.archive_path, "--cwd", mctx.orig_cwd },
+		cmd_ports.system().wrap_exec_argv({ mctx.omp_bin, "session", "unpack", mctx.archive_path, "--cwd", mctx.orig_cwd }),
 		{ cwd = mctx.orig_cwd, env = mctx.env, timeout_ms = 30000 },
 		function(restore_res: any, restore_cx: WindowCx?)
 			local r_cx = restore_cx or u_cx
@@ -251,7 +251,7 @@ local function unpack_in_worktree(mctx: MigrationContext, p_cx: WindowCx?)
 	local fs_remove_fn = cmd_ports.host().fs_remove()
 	local ok_unpack = pcall(
 		cmd_ports.host().process_run(),
-		{ mctx.omp_bin, "session", "unpack", mctx.archive_path, "--cwd", mctx.wt_path },
+		cmd_ports.system().wrap_exec_argv({ mctx.omp_bin, "session", "unpack", mctx.archive_path, "--cwd", mctx.wt_path }),
 		{ cwd = mctx.wt_path, env = mctx.env, timeout_ms = 30000 },
 		function(unpack_res: any, unpack_cx: WindowCx?)
 			local u_cx = unpack_cx or p_cx
@@ -301,7 +301,7 @@ local function attempt_pack(mctx: MigrationContext, attempt: number, cur_cx: Win
 
 	local ok_pack = pcall(
 		cmd_ports.host().process_run(),
-		{ mctx.omp_bin, "session", "pack", mctx.src_jsonl, mctx.archive_path },
+		cmd_ports.system().wrap_exec_argv({ mctx.omp_bin, "session", "pack", mctx.src_jsonl, mctx.archive_path }),
 		{ cwd = mctx.orig_cwd, env = mctx.env, timeout_ms = 30000 },
 		function(pack_res: any, pack_cx: WindowCx?)
 			local p_cx = pack_cx or cur_cx or fallback_cx
@@ -331,7 +331,7 @@ local function migrate_omp_session_to_worktree(
 	source_pane: number,
 	sid: string,
 	src_jsonl: string,
-	env: { [string]: string },
+	env: { [string]: string }?,
 	done_cx: WindowCx
 )
 	local mctx: MigrationContext = {
@@ -342,11 +342,12 @@ local function migrate_omp_session_to_worktree(
 		sid = sid,
 		src_jsonl = src_jsonl,
 		archive_path = next_archive_path(sid),
-		omp_bin = cmd_ports.worktree().resolve_omp_executable(
-			cmd_ports.host().cached_home(),
+		omp_bin = cmd_ports.system().resolve_executable(
+			"omp",
 			cmd_ports.host().cached_shell_path(),
-			cmd_ports.host().fs_exists()
-		),
+			cmd_ports.host().fs_exists(),
+			cmd_ports.host().cached_home()
+		) or "omp",
 		env = env,
 		owner_id = prep.task_id,
 	}
@@ -373,7 +374,7 @@ local function apply_worktree_for_agent_pane_trigger(
 	prep: cmd_ports.PreparedCardSession,
 	branch: string,
 	wt_path: string,
-	env: { [string]: string },
+	env: { [string]: string }?,
 	done_cx: WindowCx?
 )
 	if not done_cx then
@@ -455,7 +456,7 @@ local function handle_resolved_worktree(
 	prep: cmd_ports.PreparedCardSession,
 	branch: string,
 	wt_path: string,
-	env: { [string]: string },
+	env: { [string]: string }?,
 	done_cx: WindowCx?
 )
 	-- Guard 1: 拒绝目标解析到主仓库 Worktree（含 `agent_cwd` 为子目录或软链接的情况）。
@@ -485,7 +486,7 @@ local function exec_wt_create_or_switch(
 	prep: cmd_ports.PreparedCardSession,
 	wt_bin: string,
 	branch: string,
-	env: { [string]: string },
+	env: { [string]: string }?,
 	argv: { string },
 	allow_reuse_fallback: boolean,
 	active_cx: WindowCx?
@@ -507,7 +508,7 @@ local function exec_wt_create_or_switch(
 	}
 
 	cmd_ports.worktree().exec_wt_streaming(
-		argv,
+		cmd_ports.system().wrap_exec_argv(argv),
 		exec_opts,
 		active_cx,
 		function(res: cmd_ports.WtProcessResult?, spawn_err: string?, done_cx: WindowCx?)
@@ -560,10 +561,11 @@ local function begin_worktree_creation(prompt_cx: WindowCx, prep: cmd_ports.Prep
 		return
 	end
 
-	local wt_bin = cmd_ports.worktree().resolve_wt_executable(
-		cmd_ports.host().cached_home(),
+	local wt_bin = cmd_ports.system().resolve_executable(
+		"wt",
 		cmd_ports.host().cached_shell_path(),
-		cmd_ports.host().fs_exists()
+		cmd_ports.host().fs_exists(),
+		cmd_ports.host().cached_home()
 	)
 	if not wt_bin then
 		prompt_cx:toast("error", "未找到 Worktrunk (wt)", "请安装 Worktrunk (wt) 或将其加入 PATH。")
@@ -584,7 +586,7 @@ local function begin_worktree_creation(prompt_cx: WindowCx, prep: cmd_ports.Prep
 	state.set_wt_state(prep.proj, "Wt_Creating", nil)
 	cmd_ports.host().refresh_chrome()
 
-	local env = cmd_ports.worktree().build_wt_env(cmd_ports.host().cached_home(), cmd_ports.host().cached_shell_path())
+	local env = cmd_ports.system().build_exec_env(cmd_ports.host().cached_shell_path(), cmd_ports.host().cached_home())
 	exec_wt_create_or_switch(
 		prep,
 		wt_bin,

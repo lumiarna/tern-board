@@ -260,8 +260,14 @@ local function start_branch_merge(
 	local worktree = cmd_ports.worktree()
 	local proj = spec.proj
 	local branch_i = spec.branches[idx]
+	local sys = cmd_ports.system()
 	local wt_bin = spec.wt_bin
-		or worktree.resolve_wt_executable(cmd_ports.host().cached_home(), cmd_ports.host().cached_shell_path(), cmd_ports.host().fs_exists())
+		or sys.resolve_executable(
+			"wt",
+			cmd_ports.host().cached_shell_path(),
+			cmd_ports.host().fs_exists(),
+			cmd_ports.host().cached_home()
+		)
 	if not wt_bin then
 		state.set_wt_state(proj, "Wt_Conflict", "Worktrunk (wt) not found")
 		cmd_ports.host().refresh_chrome()
@@ -300,8 +306,8 @@ local function start_branch_merge(
 		{
 			wt_bin = wt_bin,
 			repo_cwd = spec.repo_cwd,
-			home = cmd_ports.host().cached_home(),
-			path_env = cmd_ports.host().cached_shell_path(),
+			env = sys.build_exec_env(cmd_ports.host().cached_shell_path(), cmd_ports.host().cached_home()),
+			wrap_exec_argv = sys.wrap_exec_argv,
 			process_spawn = proc_spawn,
 			process_run = proc_run or (if cmd_ports.host().process_run then cmd_ports.host().process_run() else nil),
 			timer = cmd_ports.host().timer(),
@@ -467,10 +473,11 @@ function cmd_worktree_merge.complete_task_for_card(
 		return
 	end
 
-	local wt_bin = cmd_ports.worktree().resolve_wt_executable(
-		cmd_ports.host().cached_home(),
+	local wt_bin = cmd_ports.system().resolve_executable(
+		"wt",
 		cmd_ports.host().cached_shell_path(),
-		cmd_ports.host().fs_exists()
+		cmd_ports.host().fs_exists(),
+		cmd_ports.host().cached_home()
 	)
 	if not wt_bin then
 		cx:toast("error", "未找到 Worktrunk (wt)", "请安装 Worktrunk (wt) 或将其加入 PATH。")

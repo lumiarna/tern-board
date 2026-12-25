@@ -11,9 +11,20 @@ end
 
 local function get_env_home(): string
 	if tern and tern.getenv then
-		local h = tern.getenv("HOME")
-		if type(h) == "string" and h ~= "" then
-			return h
+		local is_win = tern.runtime ~= nil and tern.runtime.os == "windows"
+		local order = if is_win then { "USERPROFILE", "HOME" } else { "HOME", "USERPROFILE" }
+		for _, key in ipairs(order) do
+			local ok, h = pcall(tern.getenv, key)
+			if ok and type(h) == "string" and h ~= "" then
+				return path_util.normalize(h)
+			end
+		end
+		if is_win then
+			local ok_d, drive = pcall(tern.getenv, "HOMEDRIVE")
+			local ok_p, hpath = pcall(tern.getenv, "HOMEPATH")
+			if ok_d and ok_p and type(drive) == "string" and drive ~= "" and type(hpath) == "string" and hpath ~= "" then
+				return path_util.normalize(drive .. hpath)
+			end
 		end
 	end
 	return ""
@@ -21,8 +32,15 @@ end
 
 paths.HOME = get_env_home()
 
+function paths.set_home(home: string)
+	if type(home) == "string" and home ~= "" then
+		paths.HOME = path_util.normalize(home)
+	end
+end
+
 paths.normalize = path_util.normalize
 paths.parent_dir = path_util.parent_dir
+paths.is_root = path_util.is_root
 paths.djb2_hex = path_util.djb2_hex
 paths.compute_pid = path_util.compute_pid
 
@@ -47,7 +65,7 @@ function paths.has_config_in_cwd(cwd: string, fs_exists: ((string) -> boolean)?)
 		return false
 	end
 	local norm = paths.normalize(cwd)
-	if norm == "" or norm == "." or norm == "/" then
+	if norm == "" or norm == "." or path_util.is_root(norm) then
 		return false
 	end
 	local cfg_path = path_util.config_in_cwd(norm)

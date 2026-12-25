@@ -24,6 +24,7 @@ local paths = require("../lib/infra/fs/paths")
 local source_sync = require("../lib/app/source_sync")
 local state = require("../lib/domain/state")
 local store = require("../lib/infra/fs/store")
+local system = require("../lib/infra/platform/system")
 local task_format = require("../lib/domain/task_format")
 local text = require("../lib/domain/text")
 local worktree = require("../lib/infra/worktree/worktree")
@@ -401,8 +402,7 @@ local function with_host_env(
 		decode_json_raw = store.decode_json_raw,
 		read_json = store.read_json,
 		write_json = store.write_json,
-		resolve_omp_executable = worktree.resolve_omp_executable,
-		build_exec_env = worktree.build_wt_env,
+		system = system.from_host(),
 		get_project_tasks_snapshot = function(req_pid: string, req_root: string?): board_host_sync.InVmTasksSnapshot
 			return {
 				pid = req_pid,
@@ -1904,8 +1904,7 @@ test("start-session shows busy loading state on card and editor, blocks duplicat
 		decode_json_raw = store.decode_json_raw,
 		read_json = store.read_json,
 		write_json = store.write_json,
-		resolve_omp_executable = worktree.resolve_omp_executable,
-		build_exec_env = worktree.build_wt_env,
+		system = system.from_host(),
 		get_project_tasks_snapshot = function(req_pid: string, req_root: string?): board_host_sync.InVmTasksSnapshot
 			return {
 				pid = req_pid,
