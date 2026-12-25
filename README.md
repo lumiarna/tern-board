@@ -9,7 +9,7 @@
 - **`omp` Agent 联动**：卡片直达 `Agent Pane` 并实时显示状态，支持 `#tag` 路由、`🤖` 模型覆盖与 `⚡` 自动派发。
 - **Worktree 原子收口**：支持独立分支开工或中途迁移，`✓ Done` 串行 `wt merge`、关闭 `Agent Pane` 并执行 `🔁`/`🏁`，冲突时保留现场排障（[工作流参考](./docs/references/workflow.md)）。
 
-> 第一次上手推荐直接看 **[新手使用指南](./docs/getting-started.md)**，5 分钟跑通最小看板并了解 Worktrunk 目录约定与排查方法。
+> 第一次上手推荐直接看 **[新手使用指南](./docs/getting-started.md)**，5 分钟跑通最小看板并了解配置范式与排查方法。
 
 ## 工作方式：一条 Markdown 任务的闭环
 
@@ -73,13 +73,7 @@ tern plugin install github.com/lumiarna/tern-board
 
 - **日常排期**：在「优先级 / 标签 / 日期」三种视图间切换，拖拽卡片改优先级或标签、快捷改期；在任意编辑器修改 Markdown 后，点工具栏「同步」或等待周期扫描即可刷新看板。
 - **接入 Agent（需 `omp` CLI）**：选中卡片点击「新建会话」，插件自动拉起 `Agent Pane`、粘贴任务草稿并写回 `💬` `Agent Session Link`；或在标题写 `⚡` 让满足计划/开始日期与时刻门控的任务自动派发。
-- **接入 Worktree 闭环（额外需 `wt`）**：Worktrunk 的 `worktree-path` 必须配置为仓库内固定模板：
-
-  ```toml
-  worktree-path = ".worktrunk/worktrees/{{ branch | sanitize }}"
-  ```
-
-  配置后，卡片上的「新建 Worktree」即可在独立分支开工，结束后点击 **`✓ Done`** 自动合并收口。详见[新手指南第 1 节](./docs/getting-started.md#1-两种使用姿势与环境要求)。
+- **接入 Worktree 闭环（额外需 `wt`）**：无需修改 Worktrunk 目录模板，插件直接读取 Git 原生 Worktree 元数据识别任意位置的分支目录（包括 Worktrunk 默认兄弟目录、自定义模板与原生 `git worktree add`）。选中卡片点击「新建 Worktree」即可在独立分支开工，结束后点击 **`✓ Done`** 自动合并收口。详见[新手指南第 1 节](./docs/getting-started.md#1-两种使用姿势与环境要求)。
 
 <details>
 <summary><strong>本地开发、软链接调试与测试（点击展开）</strong></summary>

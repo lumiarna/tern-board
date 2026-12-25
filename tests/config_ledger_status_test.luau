@@ -12,6 +12,7 @@ local id_allocator = require("../lib/domain/id_allocator")
 local state = require("../lib/domain/state")
 local status = require("../lib/domain/status")
 local store = require("../lib/infra/fs/store")
+local worktree_index = require("../lib/domain/worktree_index")
 
 local cases = 0
 local function equal(actual: any, expected: any, label: string)
@@ -424,12 +425,25 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 		[notes_proj.cfg.pid] = notes_proj,
 	}
 	local omp_cache = { [501] = true, [502] = false }
+	local wt_idx = worktree_index.new()
+	worktree_index.upsert(wt_idx, {
+		path = "/Users/test/Workspace/tern-board.feat-x",
+		main_root = "/Users/test/Workspace/tern-board",
+		branch = "feat/x",
+	})
+	worktree_index.upsert(wt_idx, {
+		path = "/Users/test/Worktrees/api-service-fix-1",
+		main_root = "/Users/test/Workspace/api-service",
+		branch = "fix/1",
+	})
 
-	-- 未关联任务的本地 omp Agent Pane 输出单个「新建任务」按钮
+	-- 未关联任务的本地 omp Agent Pane（位于任意兄弟目录 Worktree）输出单个「新建任务」按钮
 	local agent_segs = status.format_status_segments(
-		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board/.worktrunk/worktrees/feat-x", program = "/bin/zsh" },
+		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
 		both_by_pid,
-		omp_cache
+		omp_cache,
+		nil,
+		wt_idx
 	)
 	assert(agent_segs ~= nil, "omp Agent Pane matching worktree cwd emits status segments")
 	if agent_segs then
@@ -441,10 +455,11 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 
 	-- 已关联非 Done 任务的 omp Agent Pane 输出 3 个联动按钮
 	local linked_segs = status.format_status_segments(
-		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board/.worktrunk/worktrees/feat-x", program = "/bin/zsh" },
+		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
 		both_by_pid,
 		omp_cache,
-		{ [501] = "A162" }
+		{ [501] = "A162" },
+		wt_idx
 	)
 	assert(linked_segs ~= nil, "linked omp Agent Pane emits status segments")
 	if linked_segs then
@@ -461,10 +476,11 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 	state.set_wt_state(proj :: any, "Wt_Creating", nil)
 	state.set_wt_progress(proj :: any, "Preparing branch")
 	local linked_creating_segs = status.format_status_segments(
-		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board/.worktrunk/worktrees/feat-x", program = "/bin/zsh" },
+		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
 		both_by_pid,
 		omp_cache,
-		{ [501] = "A162" }
+		{ [501] = "A162" },
+		wt_idx
 	)
 	assert(linked_creating_segs ~= nil, "linked creating segments returned")
 	if linked_creating_segs then
@@ -479,10 +495,11 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 	state.set_wt_state(proj :: any, "Wt_Merging", nil)
 	state.set_wt_progress(proj :: any, "Rebasing onto main")
 	local linked_merging_segs = status.format_status_segments(
-		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board/.worktrunk/worktrees/feat-x", program = "/bin/zsh" },
+		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
 		both_by_pid,
 		omp_cache,
-		{ [501] = "A162" }
+		{ [501] = "A162" },
+		wt_idx
 	)
 	assert(linked_merging_segs ~= nil, "linked merging segments returned")
 	if linked_merging_segs then
@@ -496,10 +513,11 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 
 	-- 已关联 Done 任务的 omp Agent Pane 仅保留「编辑任务」
 	local linked_done_segs = status.format_status_segments(
-		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board/.worktrunk/worktrees/feat-x", program = "/bin/zsh" },
+		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
 		both_by_pid,
 		omp_cache,
-		{ [501] = "A163" }
+		{ [501] = "A163" },
+		wt_idx
 	)
 	assert(linked_done_segs ~= nil, "linked Done segments returned")
 	if linked_done_segs then
@@ -507,10 +525,10 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 		equal(linked_done_segs[1].text, "编辑任务", "Done task keeps 编辑任务")
 	end
 
-	-- tag_sessions cwd 匹配与 auto_tag 推导
-	local m_api = config.match_agent_cwd_to_board(notes_proj.cfg :: any, "/Users/test/Workspace/api-service/.worktrunk/worktrees/fix-1")
+	-- tag_sessions cwd 匹配与 auto_tag 推导（支持任意外部目录 Worktree 与含 `/` 真实分支名）
+	local m_api = config.match_agent_cwd_to_board(notes_proj.cfg :: any, "/Users/test/Worktrees/api-service-fix-1/src", wt_idx)
 	equal(m_api.matched, true, "tag_sessions worktree cwd matches Notes board")
-	equal(m_api.worktree_branch, "fix-1", "worktree branch extracted")
+	equal(m_api.worktree_branch, "fix/1", "real git branch with slash extracted")
 	equal(m_api.auto_tag, "API", "sole concrete tag_sessions entry yields auto_tag API")
 
 	local m_wild = config.match_agent_cwd_to_board(notes_proj.cfg :: any, "/Users/test/Workspace/shared-repo")

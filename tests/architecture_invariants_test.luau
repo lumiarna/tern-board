@@ -45,11 +45,13 @@ local MODULE_LAYERS: { [string]: number } = {
 	const = 1,
 	text = 1,
 	path_util = 1,
+	worktree_index = 1,
 	system_gateway = 1,
 	paths = 1,
 	-- Layer 2: 领域实体、格式解析/写回、持久化、平台实现与状态机
 	system_posix = 2,
 	system_windows = 2,
+	git_worktree = 2,
 	config = 2,
 	config_form = 2,
 	id_allocator = 2,
@@ -131,6 +133,7 @@ local COLA_TARGET_LAYERS: { [string]: ColaTargetSpec } = {
 	const = { layer = "domain" },
 	text = { layer = "domain" },
 	path_util = { layer = "domain" },
+	worktree_index = { layer = "domain" },
 	system_gateway = { layer = "domain" },
 	id_allocator = { layer = "domain" },
 	task_body = { layer = "domain" },
@@ -162,6 +165,7 @@ local COLA_TARGET_LAYERS: { [string]: ColaTargetSpec } = {
 	paths = { layer = "infra", infra_sub = "fs" },
 	omp = { layer = "infra", infra_sub = "agent" },
 	agent_probe = { layer = "infra", infra_sub = "agent" },
+	git_worktree = { layer = "infra", infra_sub = "worktree" },
 	worktree = { layer = "infra", infra_sub = "worktree" },
 	pane_registry = { layer = "infra", infra_sub = "host" },
 	command_env = { layer = "infra", infra_sub = "host" },
@@ -190,6 +194,7 @@ local COLA_TARGET_LAYERS: { [string]: ColaTargetSpec } = {
 -- 非 Domain/App、但保持零宿主 `tern` 耦合的纯视图与纯协议模块清单（防止退化）
 local EXTRA_ZERO_HOST_MODULES = {
 	"omp",
+	"git_worktree",
 	"pane_registry",
 	"system_posix",
 	"system_windows",
@@ -894,6 +899,31 @@ test("static gate helpers self-test: single-quote require, dynamic require, _G/_
 	)
 end)
 
+test("Shift Left Gate: 4ms chrome.status formatter and command available predicate never invoke tern.kv", function()
+	local function assert_no_kv(label: string, body: string?)
+		assert(body ~= nil and body ~= "", label .. " function body found")
+		assert(
+			(body :: string):find("read_board_pane_pids", 1, true) == nil
+				and (body :: string):find("read_board_selection_for_pane", 1, true) == nil
+				and (body :: string):find("kv_get", 1, true) == nil
+				and (body :: string):find("tern.kv", 1, true) == nil,
+			label .. " (4ms budget) must NEVER read tern.kv"
+		)
+	end
+
+	local orch_src = strip_comments_only(tern.fs.read(REPO_ROOT .. "/lib/adapter/orchestrator.luau"))
+	assert_no_kv(
+		"orchestrator.register_status_bar_formatter",
+		orch_src:match("local%s+function%s+register_status_bar_formatter%s*%(.-%)(.-)\nend")
+	)
+
+	local cmd_src = strip_comments_only(tern.fs.read(REPO_ROOT .. "/lib/adapter/commands.luau"))
+	assert_no_kv(
+		"commands.make_agent_pane_task_available",
+		cmd_src:match("local%s+function%s+make_agent_pane_task_available%s*%(.-%)(.-)\nend")
+	)
+end)
+
 test("Shift Left Gate A: lib/infra/host must not assemble Agent CLI commands (omp --model / omp --resume)", function()
 	local lib_modules = collect_lib_modules()
 	local scanned = 0
@@ -1251,7 +1281,9 @@ end)
 test("omp.resolve_jsonl_path matches resolve_jsonl_paths_batch and commands.summarize_conflicts formats stats", function()
 	local home = "/Users/tester"
 	local cwd = "/Users/tester/proj"
-	local wt_dir = omp.session_dir_for_cwd(cwd .. "/.worktrunk/worktrees/feat-x", home)
+	local wt_cwd = "/Users/tester/proj.feat-x"
+	local wt_dir = omp.session_dir_for_cwd(wt_cwd, home)
+	local known_wts = { { path = wt_cwd, main_root = cwd, branch = "feat/x" } }
 	local sid = "01a1b622-67c0-7143-a8c6-5534b62d82f8"
 	local fname = "2026-12-18T10-00-00-000Z_" .. sid .. ".jsonl"
 	local fake_fs_list = function(dir: string): { string }
@@ -1260,10 +1292,12 @@ test("omp.resolve_jsonl_path matches resolve_jsonl_paths_batch and commands.summ
 		end
 		return {}
 	end
-	local single_path, single_cwd, single_br = omp.resolve_jsonl_path(cwd, home, sid, "feat-x", fake_fs_list)
-	local batch = omp.resolve_jsonl_paths_batch(cwd, home, { { session_id = sid, worktree_branch = "feat-x" } }, fake_fs_list)[1]
+	local single_path, single_cwd, single_br = omp.resolve_jsonl_path(cwd, home, sid, "feat/x", fake_fs_list, known_wts)
+	local batch = omp.resolve_jsonl_paths_batch(cwd, home, { { session_id = sid, worktree_branch = "feat/x" } }, fake_fs_list, known_wts)[1]
 	equal(single_path, batch.path, "single path equals batch path")
+	equal(single_cwd, wt_cwd, "single cwd resolves to sibling worktree path")
 	equal(single_cwd, batch.cwd, "single cwd equals batch cwd")
+	equal(single_br, "feat/x", "single branch preserves real slash branch")
 	equal(single_br, batch.worktree_branch, "single branch equals batch branch")
 
 	local summary = commands.summarize_conflicts({

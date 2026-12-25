@@ -44,21 +44,6 @@ paths.is_root = path_util.is_root
 paths.djb2_hex = path_util.djb2_hex
 paths.compute_pid = path_util.compute_pid
 
-function paths.resolve_worktree_dir_for_branch(
-	base_dir: string,
-	branch: string,
-	is_dir_fn: ((string) -> boolean)?
-): (string, boolean)
-	local check_dir = is_dir_fn or paths.is_existing_dir
-	local candidates = path_util.candidate_worktree_dirs_for_branch(base_dir, branch)
-	for _, dir in ipairs(candidates) do
-		if check_dir(dir) then
-			return dir, true
-		end
-	end
-	return candidates[1], false
-end
-
 -- 仅检查 `<cwd>/.tern/board.json`（不回溯父目录）。
 function paths.has_config_in_cwd(cwd: string, fs_exists: ((string) -> boolean)?): boolean
 	if cwd == "" then

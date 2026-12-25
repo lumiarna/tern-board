@@ -7,8 +7,10 @@ local omp = require("../lib/infra/agent/omp")
 local path_util = require("../lib/domain/path_util")
 local status = require("../lib/domain/status")
 local system = require("../lib/infra/platform/system")
+local git_worktree = require("../lib/infra/worktree/git_worktree")
 local system_posix = require("../lib/infra/platform/system_posix")
 local system_windows = require("../lib/infra/platform/system_windows")
+local worktree_index = require("../lib/domain/worktree_index")
 
 local cases = 0
 local function equal(actual: any, expected: any, label: string)
@@ -74,14 +76,46 @@ test("path_util: Windows drive paths, UNC paths, extended prefixes, root guards,
 		"drive letter case produces identical pid"
 	)
 
-	-- 5. 大小写不敏感匹配且保留 Worktree 分支原始大小写
+	-- 5. 大小写不敏感匹配且保留 Worktree 真实分支原始大小写（任意兄弟目录，无固定路径约定）
 	equal(path_util.paths_equal("c:\\Users\\Alice\\Proj", "C:/users/alice/proj"), true, "Windows paths_equal case-insensitive")
-	local ok_wt, branch = path_util.match_base_or_worktree_dir(
-		"c:\\workspace\\app\\.worktrunk\\worktrees\\Feat-Auth\\src",
+	local win_wt_idx = worktree_index.new()
+	worktree_index.upsert(win_wt_idx, {
+		path = "C:\\Workspace\\app.feat-auth",
+		main_root = "C:\\Workspace\\App",
+		branch = "Feat/Auth",
+	})
+	local ok_wt, branch = worktree_index.match_base_or_worktree(
+		win_wt_idx,
+		"c:\\workspace\\app.feat-auth\\src",
 		"C:/Workspace/App"
 	)
-	equal(ok_wt, true, "Windows worktree dir matched across case")
-	equal(branch, "Feat-Auth", "worktree branch preserves original case")
+	equal(ok_wt, true, "Windows sibling worktree dir matched across case")
+	equal(branch, "Feat/Auth", "worktree branch preserves original case and slash")
+
+	-- 6. Git 原生元数据解析（Windows 盘符 + 相对路径 gitdir）
+	local win_git_files: { [string]: string } = {
+		["D:/Workspace/app/.git/worktrees/feat-win/gitdir"] = "../../../../../Worktrees/app-feat-win/.git\r\n",
+		["D:/Workspace/app/.git/worktrees/feat-win/HEAD"] = "ref: refs/heads/Feat/Win\r\n",
+	}
+	local win_list = git_worktree.list_repo_worktrees(
+		"D:\\Workspace\\app",
+		function(dir: string): { string }
+			if dir == "D:/Workspace/app/.git/worktrees" then
+				return { "feat-win" }
+			end
+			error("not dir")
+		end,
+		function(p: string): string
+			local v = win_git_files[p]
+			if v == nil then
+				error("missing: " .. p)
+			end
+			return v
+		end
+	)
+	equal(#win_list, 1, "Windows git_worktree lists relative-gitdir worktree")
+	equal(win_list[1].path, "D:/Worktrees/app-feat-win", "relative gitdir resolved on Windows drive")
+	equal(win_list[1].branch, "Feat/Win", "HEAD real branch parsed on Windows")
 end)
 
 test("config and status: Windows roots, $USERPROFILE auto-init guard, and omp.exe/omp.cmd recognition", function()
@@ -278,20 +312,26 @@ test("omp Windows adaptation: encode_cwd, temp_root precedence, worktree discove
 	equal(cands[1], "C:/Users/Alice/.omp/agent/sessions/-tmp-demo", "primary candidate is -tmp-demo")
 	equal(cands[2], "C:/Users/Alice/.omp/agent/sessions/-AppData-Local-Temp-demo", "fallback candidate is home-relative")
 
-	-- 3. Windows Worktree 目录发现（盘符外部路径 + 大小写不敏感匹配 + 保留分支大小写）
+	-- 3. Windows Worktree 目录发现（盘符外部任意兄弟路径 + 大小写不敏感匹配 + 保留真实分支大小写）
 	local sessions_root = "C:/Users/Alice/.omp/agent/sessions"
 	local mock_dirs: { [string]: { string } } = {
 		[sessions_root] = {
 			"--d--workspace-app--",
-			"--d--workspace-app-.worktrunk-worktrees-Feat-Win--",
+			"--d--worktrees-app-feat-win--",
 		},
 	}
-	local discovered = omp.discover_session_dirs_for_cwd("D:\\Workspace\\app", "C:\\Users\\Alice", function(d: string): { string }
-		return mock_dirs[d] or {}
-	end)
-	equal(#discovered, 2, "discovers main and worktree session dirs on Windows D: drive")
+	local discovered = omp.discover_session_dirs_for_cwd(
+		"D:\\Workspace\\app",
+		"C:\\Users\\Alice",
+		function(d: string): { string }
+			return mock_dirs[d] or {}
+		end,
+		{ { path = "D:\\Worktrees\\app-feat-win", main_root = "D:\\Workspace\\app", branch = "Feat/Win" } }
+	)
+	equal(#discovered, 2, "discovers main and sibling worktree session dirs on Windows D: drive")
 	equal(discovered[1].worktree_branch, nil, "main repo dir first")
-	equal(discovered[2].worktree_branch, "Feat-Win", "worktree branch extracted preserving case")
+	equal(discovered[2].worktree_branch, "Feat/Win", "worktree branch preserves original case and slash")
+	equal(discovered[2].worktree_path, "D:/Worktrees/app-feat-win", "worktree path preserved")
 
 	-- 4. Windows Shell 命令引用（经 SystemGateway 注入）
 	local start_cmd, start_err = omp.build_omp_start_command("antigravity-acp-provider/gemini-4-neon:xhigh")

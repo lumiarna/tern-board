@@ -9,6 +9,7 @@ local state = require("../../domain/state")
 local status = require("../../domain/status")
 local task_format = require("../../domain/task_format")
 local text = require("../../domain/text")
+local worktree_index = require("../../domain/worktree_index")
 
 local command_env = {}
 
@@ -455,7 +456,8 @@ function command_env.sync_agent_tab_colors_for<P>(
 		projects_by_pid,
 		omp_agent_panes,
 		linked_task_by_pane,
-		managed_tab_colors
+		managed_tab_colors,
+		state.worktree_index
 	)
 	for tab_id, _ in pairs(managed_tab_colors) do
 		if not active_tabs[tab_id] then
@@ -665,7 +667,7 @@ function command_env.resolve_linked_task_for_agent_pane(
 	if not task_id or task_id == "" then
 		return nil, nil, nil, nil
 	end
-	local matches = status.match_projects_for_agent_cwd(pane.cwd, state.projects_by_pid)
+	local matches = status.match_projects_for_agent_cwd(pane.cwd, state.projects_by_pid, state.worktree_index)
 	for _, m in ipairs(matches) do
 		local id_key, src_task = find_card_by_task_id(m.proj, task_id)
 		if id_key then
@@ -713,7 +715,8 @@ function command_env.close_card_session_panes(
 	body: string,
 	branch_filter: string?,
 	repo_cwd: string?,
-	extra_pane_id: number?
+	extra_pane_id: number?,
+	worktree_path: string?
 ): { [number]: boolean }
 	local closed: { [number]: boolean } = {}
 	local card_session_keys: { [string]: boolean } = {}
@@ -746,8 +749,16 @@ function command_env.close_card_session_panes(
 			end
 		end
 	end
-	if branch_filter ~= nil and repo_cwd ~= nil then
-		local wt_candidates = path_util.candidate_worktree_dirs_for_branch(repo_cwd, branch_filter)
+	local target_wt_path: string? = if type(worktree_path) == "string" and text.trim(worktree_path) ~= ""
+		then path_util.normalize(text.trim(worktree_path))
+		else nil
+	if target_wt_path == nil and branch_filter ~= nil and repo_cwd ~= nil then
+		local wt_entry = worktree_index.find_by_branch(state.worktree_index, repo_cwd, branch_filter)
+		if wt_entry ~= nil then
+			target_wt_path = wt_entry.path
+		end
+	end
+	if target_wt_path ~= nil then
 		local panes = command_env.get_panes(cx)
 		if panes then
 			for _, p in ipairs(panes) do
@@ -765,14 +776,9 @@ function command_env.close_card_session_panes(
 							bound_to_other_task = true
 						end
 					end
-					if not bound_to_other_task then
-						for _, wt_path in ipairs(wt_candidates) do
-							if path_util.is_path_inside_dir(p.cwd, wt_path) then
-								closed[p.pane] = true
-								command_env.close_pane_and_untrack(cx, p.pane)
-								break
-							end
-						end
+					if not bound_to_other_task and path_util.is_path_inside_dir(p.cwd, target_wt_path) then
+						closed[p.pane] = true
+						command_env.close_pane_and_untrack(cx, p.pane)
 					end
 				end
 			end

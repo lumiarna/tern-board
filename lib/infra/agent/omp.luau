@@ -1,11 +1,12 @@
 --!strict
--- Layer 3: omp 会话目录编码（跨 POSIX/Windows）、Worktree 会话自动发现、无 stat 时间戳排序与两级有界/流式 JSONL 文件头读取。
+-- Layer 3: omp 会话目录编码（跨 POSIX/Windows）、基于活跃 Worktree 列表的会话发现、无 stat 时间戳排序与两级有界/流式 JSONL 文件头读取。
 
 local const = require("../../domain/const")
 local path_util = require("../../domain/path_util")
 local system_gateway = require("../../domain/system_gateway")
 local task_format = require("../../domain/task_format")
 local text = require("../../domain/text")
+local worktree_index = require("../../domain/worktree_index")
 
 local omp = {}
 
@@ -29,9 +30,12 @@ export type ProcessRunFn = (
 	cb: (res: { status: number, stdout: string, stderr: string, timed_out: boolean }, cx: any) -> ()
 ) -> ()
 
+export type KnownWorktree = worktree_index.WorktreeEntry
+
 export type DiscoveredSessionDir = {
 	dir_path: string,
 	worktree_branch: string?,
+	worktree_path: string?,
 	source_order: number,
 }
 
@@ -226,58 +230,6 @@ function omp.parse_session_id_from_filename(name: string): string?
 	return uuid
 end
 
-local function is_outside_home_encoded(name: string): boolean
-	return name:match("^%-%-.+%-%-$") ~= nil
-end
-
--- 统一构造主仓编码对应的 Worktree 会话目录前缀（`$HOME` 外编码须先剥离尾部 `"--"` 并要求目录同样以 `"--"` 收尾）。
-local function build_worktree_encoded_prefix(enc: string): (string, boolean)
-	if is_outside_home_encoded(enc) then
-		return enc:sub(1, -3) .. const.WORKTREE_ENCODED_INFIX, true
-	end
-	if enc == "-" then
-		return const.WORKTREE_ENCODED_INFIX, false
-	end
-	return enc .. const.WORKTREE_ENCODED_INFIX, false
-end
-
-local function extract_worktree_branch_from_encoded_dir(entry: string, enc: string, ci: boolean?): string?
-	local wt_prefix, require_double_dash_tail = build_worktree_encoded_prefix(enc)
-	local matched = if ci == true
-		then text.starts_with(entry:lower(), wt_prefix:lower())
-		else text.starts_with(entry, wt_prefix)
-	if not matched then
-		return nil
-	end
-	local rest = entry:sub(#wt_prefix + 1)
-	if require_double_dash_tail then
-		if #rest <= 2 or rest:sub(-2) ~= "--" then
-			return nil
-		end
-		rest = rest:sub(1, -3)
-	end
-	return if rest ~= "" then rest else nil
-end
-
-function omp.infer_worktree_branch_from_path(jsonl_path: string, _home: string?): string?
-	local dir_path = path_util.parent_dir(jsonl_path)
-	if not dir_path then
-		return nil
-	end
-	local dir_name = path_util.basename(dir_path)
-	if is_outside_home_encoded(dir_name) then
-		dir_name = dir_name:sub(1, -3)
-	end
-	local infix = const.WORKTREE_ENCODED_INFIX
-	local idx = dir_name:find(infix, 1, true)
-	if idx and #dir_name >= idx + #infix then
-		local branch = dir_name:sub(idx + #infix)
-		if branch ~= "" then
-			return branch
-		end
-	end
-	return nil
-end
 
 -- 解析 `.jsonl` 前若干行中的 `title` 与 `session` 元数据
 function omp.parse_session_header_text(
@@ -511,49 +463,79 @@ function omp.find_new_session_file(
 	return fallback
 end
 
--- 单次 `fs_list` 自动发现主仓与全部 Worktree 会话目录（免调用 `wt list`）
+-- 基于主仓与活跃 Git Worktree 列表发现会话目录（不依赖任何固定 Worktree 目录布局，不列举已删除 Worktree）。
 function omp.discover_session_dirs_for_cwd(
 	cwd: string,
 	home: string,
-	fs_list: (string) -> { string }
+	fs_list: (string) -> { string },
+	known_worktrees: { KnownWorktree }?
 ): { DiscoveredSessionDir }
 	local norm_home = effective_home(home)
 	local root_dir = omp.sessions_root_dir(norm_home)
 	local out: { DiscoveredSessionDir } = {}
 	local seen_dirs: { [string]: boolean } = {}
+	local ci = default_case_insensitive or path_util.is_windows_path(cwd) or path_util.is_windows_path(norm_home)
 
-	local function add_dir(dir_path: string, branch: string?, order: number)
-		if not seen_dirs[dir_path] then
-			seen_dirs[dir_path] = true
-			table.insert(out, { dir_path = dir_path, worktree_branch = branch, source_order = order })
+	local function add_dir(dir_path: string, branch: string?, wt_path: string?, order: number)
+		local key = if ci then dir_path:lower() else dir_path
+		if not seen_dirs[key] then
+			seen_dirs[key] = true
+			table.insert(out, {
+				dir_path = dir_path,
+				worktree_branch = branch,
+				worktree_path = wt_path,
+				source_order = order,
+			})
 		end
 	end
 
 	local candidate_dirs = omp.candidate_session_dirs_for_cwd(cwd, norm_home)
-	local encoded_variants: { string } = {}
-	for _, cdir in ipairs(candidate_dirs) do
-		table.insert(encoded_variants, path_util.basename(cdir))
-	end
-
-	local ci = default_case_insensitive or path_util.is_windows_path(cwd) or path_util.is_windows_path(norm_home)
 	local ok, entries = pcall(fs_list, root_dir)
 	if ok and type(entries) == "table" then
-		-- 1. 主仓会话目录优先
+		local entry_by_cmp: { [string]: string } = {}
 		for _, entry in ipairs(entries) do
-			local entry_cmp = if ci then entry:lower() else entry
-			for _, enc in ipairs(encoded_variants) do
-				local enc_cmp = if ci then enc:lower() else enc
-				if entry_cmp == enc_cmp then
-					add_dir(path_util.join(root_dir, entry), nil, 1)
+			local cmp = if ci then entry:lower() else entry
+			if entry_by_cmp[cmp] == nil then
+				entry_by_cmp[cmp] = entry
+			end
+		end
+
+		-- 1. 主仓会话目录优先
+		for _, cdir in ipairs(candidate_dirs) do
+			local enc = path_util.basename(cdir)
+			local hit = entry_by_cmp[if ci then enc:lower() else enc]
+			if hit ~= nil then
+				add_dir(path_util.join(root_dir, hit), nil, nil, 1)
+			end
+		end
+
+		-- 2. 当前活跃 Git Worktree 会话目录（精确按实际路径编码匹配，并携带真实分支名）
+		if type(known_worktrees) == "table" then
+			for _, wt in ipairs(known_worktrees) do
+				if type(wt) == "table" and type(wt.path) == "string" and wt.path ~= "" then
+					local norm_wt = path_util.normalize(wt.path)
+					for _, wt_cdir in ipairs(omp.candidate_session_dirs_for_cwd(norm_wt, norm_home)) do
+						local enc = path_util.basename(wt_cdir)
+						local hit = entry_by_cmp[if ci then enc:lower() else enc]
+						if hit ~= nil then
+							add_dir(path_util.join(root_dir, hit), wt.branch, norm_wt, 2)
+						end
+					end
 				end
 			end
 		end
-		-- 2. Worktree 会话目录（`<encoded_cwd>-.worktrunk-worktrees-<branch>[--]`）
-		for _, entry in ipairs(entries) do
-			for _, enc in ipairs(encoded_variants) do
-				local branch = extract_worktree_branch_from_encoded_dir(entry, enc, ci)
-				if branch ~= nil then
-					add_dir(path_util.join(root_dir, entry), branch, 2)
+	else
+		-- `sessions_root_dir` 不可列举时（如受限/单目录 mock）直接返回主仓与活跃 Worktree 候选目录
+		for idx, cdir in ipairs(candidate_dirs) do
+			add_dir(cdir, nil, nil, idx)
+		end
+		if type(known_worktrees) == "table" then
+			for _, wt in ipairs(known_worktrees) do
+				if type(wt) == "table" and type(wt.path) == "string" and wt.path ~= "" then
+					local norm_wt = path_util.normalize(wt.path)
+					for _, wt_cdir in ipairs(omp.candidate_session_dirs_for_cwd(norm_wt, norm_home)) do
+						add_dir(wt_cdir, wt.branch, norm_wt, 2)
+					end
 				end
 			end
 		end
@@ -561,7 +543,7 @@ function omp.discover_session_dirs_for_cwd(
 
 	if #out == 0 then
 		for idx, cdir in ipairs(candidate_dirs) do
-			add_dir(cdir, nil, idx)
+			add_dir(cdir, nil, nil, idx)
 		end
 	end
 	return out
@@ -739,9 +721,10 @@ function omp.list_sessions(
 	json_decode: (string) -> any,
 	initial_cx: any,
 	on_done: (sessions: { OmpSessionInfo }, cx: any) -> (),
-	yield_timer: ((ms: number, fn: (cx: any?) -> ()) -> ())?
+	yield_timer: ((ms: number, fn: (cx: any?) -> ()) -> ())?,
+	known_worktrees: { KnownWorktree }?
 )
-	local dirs = omp.discover_session_dirs_for_cwd(cwd, home, fs_list)
+	local dirs = omp.discover_session_dirs_for_cwd(cwd, home, fs_list, known_worktrees)
 	local selected = collect_top_candidates(
 		dirs,
 		exclude_session_ids,
@@ -823,11 +806,47 @@ local function fast_extract_session_id_lower(name: string): string?
 	return name:sub(sep + 1, uuid_end):lower()
 end
 
+local function find_matching_known_worktrees(
+	known_worktrees: { KnownWorktree }?,
+	branch: string
+): { KnownWorktree }
+	local matched: { KnownWorktree } = {}
+	if type(known_worktrees) ~= "table" or branch == "" then
+		return matched
+	end
+	local seen: { [string]: boolean } = {}
+	for _, wt in ipairs(known_worktrees) do
+		if type(wt) == "table" and type(wt.path) == "string" and wt.path ~= "" and wt.branch == branch then
+			if not seen[wt.path] then
+				seen[wt.path] = true
+				table.insert(matched, wt)
+			end
+		end
+	end
+	local sanitized = (branch:gsub("[/\\]+", "-"))
+	for _, wt in ipairs(known_worktrees) do
+		if
+			type(wt) == "table"
+			and type(wt.path) == "string"
+			and wt.path ~= ""
+			and type(wt.branch) == "string"
+			and (wt.branch:gsub("[/\\]+", "-")) == sanitized
+		then
+			if not seen[wt.path] then
+				seen[wt.path] = true
+				table.insert(matched, wt)
+			end
+		end
+	end
+	return matched
+end
+
 function omp.resolve_jsonl_paths_batch(
 	cwd: string,
 	home: string,
 	requests: { ResolveJsonlRequest },
-	fs_list: (string) -> { string }
+	fs_list: (string) -> { string },
+	known_worktrees: { KnownWorktree }?
 ): { ResolvedJsonlResult }
 	local out: { ResolvedJsonlResult } = {}
 	if #requests == 0 then
@@ -844,9 +863,12 @@ function omp.resolve_jsonl_paths_batch(
 
 	local norm_cwd = path_util.normalize(cwd)
 	local norm_home = effective_home(home)
+	local root_dir = omp.sessions_root_dir(norm_home)
+	local ci = default_case_insensitive or path_util.is_windows_path(norm_cwd) or path_util.is_windows_path(norm_home)
 	local dir_entries_cache: { [string]: { string } | false } = {}
 	local dir_matches_cache: { [string]: { [string]: string } } = {}
 	local discovered_dirs: { DiscoveredSessionDir }? = nil
+	local all_session_dirs: { string }? = nil
 
 	local function list_cached(dir_path: string): { string }?
 		local cached = dir_entries_cache[dir_path]
@@ -887,41 +909,73 @@ function omp.resolve_jsonl_paths_batch(
 
 	local function get_discovered_dirs(): { DiscoveredSessionDir }
 		if discovered_dirs == nil then
-			discovered_dirs = omp.discover_session_dirs_for_cwd(norm_cwd, norm_home, fs_list)
+			discovered_dirs = omp.discover_session_dirs_for_cwd(norm_cwd, norm_home, fs_list, known_worktrees)
 		end
 		return discovered_dirs :: { DiscoveredSessionDir }
+	end
+
+	-- 兜底全局 UUID 索引（仅当主仓与活跃 Worktree 均未命中时懒加载，找回已删除/迁移 Worktree 的历史会话）。
+	local function get_all_session_dirs(): { string }
+		if all_session_dirs == nil then
+			local list: { string } = {}
+			local root_entries = list_cached(root_dir)
+			if root_entries ~= nil then
+				for _, entry in ipairs(root_entries) do
+					if type(entry) == "string" and entry ~= "" and entry:sub(1, 1) ~= "." then
+						table.insert(list, path_util.join(root_dir, entry))
+					end
+				end
+			end
+			all_session_dirs = list
+		end
+		return all_session_dirs :: { string }
 	end
 
 	local function resolve_one(req: ResolveJsonlRequest): ResolvedJsonlResult
 		local target_key = text.normalize_session_id(req.session_id) or ""
 		local br = if req.worktree_branch then text.trim(req.worktree_branch) else ""
+		local checked: { [string]: boolean } = {}
 
-		if br ~= "" then
-			local wt_candidates = path_util.candidate_worktree_dirs_for_branch(norm_cwd, br)
-			local resolved_wt_cwd = wt_candidates[1] or path_util.worktree_dir_for_branch(norm_cwd, br)
-			for _, candidate in ipairs(wt_candidates) do
-				if list_cached(candidate) ~= nil then
-					resolved_wt_cwd = candidate
-					break
-				end
+		local function check_dir(sdir: string): string?
+			local k = if ci then sdir:lower() else sdir
+			if checked[k] then
+				return nil
 			end
-			for _, wt_cwd in ipairs(wt_candidates) do
+			checked[k] = true
+			return find_session_in_dir(sdir, target_key)
+		end
+
+		-- 1. 若卡片记录了 `🌿 <branch>`，优先在匹配的活跃 Git Worktree 会话目录查找
+		if br ~= "" then
+			for _, wt in ipairs(find_matching_known_worktrees(known_worktrees, br)) do
+				local wt_cwd = path_util.normalize(wt.path)
 				for _, sdir in ipairs(omp.candidate_session_dirs_for_cwd(wt_cwd, norm_home)) do
-					local hit = find_session_in_dir(sdir, target_key)
+					local hit = check_dir(sdir)
 					if hit ~= nil then
-						return { path = hit, cwd = resolved_wt_cwd, worktree_branch = br }
+						return { path = hit, cwd = wt_cwd, worktree_branch = wt.branch or br }
 					end
 				end
 			end
 		end
 
+		-- 2. 主仓与全部活跃 Worktree 会话目录
 		for _, d in ipairs(get_discovered_dirs()) do
-			local hit = find_session_in_dir(d.dir_path, target_key)
+			local hit = check_dir(d.dir_path)
 			if hit ~= nil then
-				local effective_cwd = if d.worktree_branch and d.worktree_branch ~= ""
-					then path_util.worktree_dir_for_branch(norm_cwd, d.worktree_branch)
+				local effective_cwd = if type(d.worktree_path) == "string" and d.worktree_path ~= ""
+					then d.worktree_path
 					else norm_cwd
 				return { path = hit, cwd = effective_cwd, worktree_branch = d.worktree_branch }
+			end
+		end
+
+		-- 3. 全局 UUID 精确兜底（找回已合并/已删除 Worktree 或变更过路径模板的历史会话）
+		if target_key ~= "" then
+			for _, sdir in ipairs(get_all_session_dirs()) do
+				local hit = check_dir(sdir)
+				if hit ~= nil then
+					return { path = hit, cwd = norm_cwd, worktree_branch = req.worktree_branch }
+				end
 			end
 		end
 
@@ -940,13 +994,15 @@ function omp.resolve_jsonl_path(
 	home: string,
 	session_id: string,
 	worktree_branch: string?,
-	fs_list: (string) -> { string }
+	fs_list: (string) -> { string },
+	known_worktrees: { KnownWorktree }?
 ): (string?, string, string?)
 	local res = omp.resolve_jsonl_paths_batch(
 		cwd,
 		home,
 		{ { session_id = session_id, worktree_branch = worktree_branch } },
-		fs_list
+		fs_list,
+		known_worktrees
 	)[1]
 	return res.path, res.cwd, res.worktree_branch
 end

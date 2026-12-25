@@ -1,6 +1,6 @@
 --!strict
 -- Tests for Layer 3 & Layer 4 `omp`, `draft` (SM05), `worktree` (SM06), and board editor bridge:
--- 1. `omp`: CWD encoding, automatic worktree session dir discovery (`<encoded_cwd>-.worktrunk-worktrees-<branch>`),
+-- 1. `omp`: CWD encoding, active Git worktree session dir discovery (layout-agnostic),
 --    stat-free timestamp descending sort, and batch `head -n 1` output parsing
 -- 2. `draft` (SM05 & Core Invariant 10): Static `before_by_dir` snapshot frozen at `Spawning` (never re-snapped in `Composing`),
 --    capturing pre-created `omp 18.18+` `.jsonl` files and inline `🌿 <branch>` linking
@@ -13,14 +13,35 @@ local commands = require("../lib/adapter/commands")
 local config = require("../lib/domain/config")
 local const = require("../lib/domain/const")
 local draft = require("../lib/app/draft")
+local git_worktree = require("../lib/infra/worktree/git_worktree")
 local omp = require("../lib/infra/agent/omp")
 local orchestrator = require("../lib/adapter/orchestrator")
 local paths = require("../lib/infra/fs/paths")
+local scanner = require("../lib/app/scanner")
 local source_sync = require("../lib/app/source_sync")
 local state = require("../lib/domain/state")
 local status = require("../lib/domain/status")
 local task_format = require("../lib/domain/task_format")
 local worktree = require("../lib/infra/worktree/worktree")
+local worktree_index = require("../lib/domain/worktree_index")
+
+local function seed_git_worktree(main_root: string, wt_path: string, wt_id: string, branch: string?)
+	local norm_main = paths.normalize(main_root)
+	local norm_wt = paths.normalize(wt_path)
+	local meta_dir = norm_main .. "/.git/worktrees/" .. wt_id
+	pcall(tern.fs.mkdir, norm_main .. "/.git")
+	pcall(tern.fs.mkdir, norm_main .. "/.git/worktrees")
+	pcall(tern.fs.mkdir, meta_dir)
+	pcall(tern.fs.mkdir, norm_wt)
+	tern.fs.write(norm_main .. "/.git/HEAD", "ref: refs/heads/main\n")
+	tern.fs.write(meta_dir .. "/gitdir", norm_wt .. "/.git\n")
+	tern.fs.write(meta_dir .. "/commondir", "../..\n")
+	tern.fs.write(
+		meta_dir .. "/HEAD",
+		if branch ~= nil and branch ~= "" then ("ref: refs/heads/" .. branch .. "\n") else "0123456789abcdef0123456789abcdef01234567\n"
+	)
+	tern.fs.write(norm_wt .. "/.git", "gitdir: " .. meta_dir .. "\n")
+end
 
 local function seed_source_note(proj: state.ProjectState, note_path: string, content: string)
 	tern.fs.write(note_path, content)
@@ -85,18 +106,26 @@ test("omp discovers main and worktree session directories and batch-parses head 
 		"outside-home cwd encoding"
 	)
 
+	local sibling_wt = "/Users/test/Workspace/tern-board.A12"
+	local active_wts: { worktree_index.WorktreeEntry } = {
+		{ path = sibling_wt, main_root = "/Users/test/Workspace/tern-board", branch = "A12" },
+	}
 	local mock_dirs: { [string]: { string } } = {
 		["/Users/test/.omp/agent/sessions"] = {
 			"-Workspace-tern-board",
-			"-Workspace-tern-board-.worktrunk-worktrees-A12",
+			"-Workspace-tern-board.A12",
+			"-Workspace-tern-board.merged-gone",
 			"-Workspace-other",
 		},
 		["/Users/test/.omp/agent/sessions/-Workspace-tern-board"] = {
 			"2026-11-07T10-00-00Z_11111111-1111-1111-1111-111111111111.jsonl",
 			"2026-11-08T09-00-00Z_22222222-2222-2222-2222-222222222222.jsonl",
 		},
-		["/Users/test/.omp/agent/sessions/-Workspace-tern-board-.worktrunk-worktrees-A12"] = {
+		["/Users/test/.omp/agent/sessions/-Workspace-tern-board.A12"] = {
 			"2026-11-08T11-00-00Z_33333333-3333-3333-3333-333333333333.jsonl",
+		},
+		["/Users/test/.omp/agent/sessions/-Workspace-tern-board.merged-gone"] = {
+			"2026-11-08T12-00-00Z_44444444-4444-4444-4444-444444444444.jsonl",
 		},
 	}
 
@@ -105,15 +134,17 @@ test("omp discovers main and worktree session directories and batch-parses head 
 		"/Users/test",
 		function(dir: string): { string }
 			return mock_dirs[dir] or {}
-		end
+		end,
+		active_wts
 	)
-	equal(#discovered, 2, "discovered main repo dir + worktree A12 dir")
+	equal(#discovered, 2, "discovered main repo dir + active sibling worktree A12 dir (excludes deleted worktrees)")
 	equal(discovered[1].worktree_branch, nil, "1st dir is main repo")
 	equal(discovered[2].worktree_branch, "A12", "2nd dir has worktree_branch A12")
+	equal(discovered[2].worktree_path, sibling_wt, "2nd dir keeps actual sibling worktree path")
 
 	-- Test `omp.list_sessions` with excluded UUID and single batch `head -n 1` call
 	local mock_files: { [string]: string } = {
-		["/Users/test/.omp/agent/sessions/-Workspace-tern-board-.worktrunk-worktrees-A12/2026-11-08T11-00-00Z_33333333-3333-3333-3333-333333333333.jsonl"] = '{"type":"title","v":1,"title":"Worktree A12 Session"}\n',
+		["/Users/test/.omp/agent/sessions/-Workspace-tern-board.A12/2026-11-08T11-00-00Z_33333333-3333-3333-3333-333333333333.jsonl"] = '{"type":"title","v":1,"title":"Worktree A12 Session"}\n',
 		["/Users/test/.omp/agent/sessions/-Workspace-tern-board/2026-11-08T09-00-00Z_22222222-2222-2222-2222-222222222222.jsonl"] = '{"type":"title","v":1,"title":"Main Repo Session"}\n',
 	}
 	local proc_calls = 0
@@ -139,7 +170,9 @@ test("omp discovers main and worktree session directories and batch-parses head 
 		nil,
 		function(sessions: { omp.OmpSessionInfo })
 			listed = sessions
-		end
+		end,
+		nil,
+		active_wts
 	)
 
 	equal(proc_calls, 0, "zero external head process invocations")
@@ -316,14 +349,15 @@ test("Complete task command: branchless card closes live Agent Pane & marks Done
 	assert(registered["complete-task"] ~= nil, "complete-task command registered")
 
 	local tmp_root = "/tmp/tern-board-complete-task-test"
+	local tmp_wt_a2 = "/tmp/tern-board-complete-task-test.A2"
 	local notes_dir = tmp_root .. "/notes"
 	local note_path = notes_dir .. "/tasks.md"
+	pcall(tern.fs.remove, tmp_root)
+	pcall(tern.fs.remove, tmp_wt_a2)
 	pcall(tern.fs.mkdir, tmp_root)
 	pcall(tern.fs.mkdir, tmp_root .. "/.tern")
 	pcall(tern.fs.mkdir, notes_dir)
-	pcall(tern.fs.mkdir, tmp_root .. "/.worktrunk")
-	pcall(tern.fs.mkdir, tmp_root .. "/.worktrunk/worktrees")
-	pcall(tern.fs.mkdir, tmp_root .. "/.worktrunk/worktrees/A2")
+	seed_git_worktree(tmp_root, tmp_wt_a2, "A2", "A2")
 	tern.fs.write(
 		tmp_root .. "/.tern/board.json",
 		tern.json.encode({ sync = { scan_paths = { notes_dir }, inbox_path = note_path } }, true)
@@ -409,14 +443,14 @@ test("Complete task command: branchless card closes live Agent Pane & marks Done
 					if p == 501 then
 						return { pane = 501, kind = "terminal", cwd = tmp_root }
 					elseif p == 502 then
-						return { pane = 502, kind = "terminal", cwd = tmp_root .. "/.worktrunk/worktrees/A2" }
+						return { pane = 502, kind = "terminal", cwd = tmp_wt_a2 }
 					end
 					return nil
 				end,
 				panes = function()
 					return {
 						{ pane = 10, kind = "terminal", cwd = tmp_root, tab = 1 },
-						{ pane = 502, kind = "terminal", cwd = tmp_root .. "/.worktrunk/worktrees/A2", tab = 1 },
+						{ pane = 502, kind = "terminal", cwd = tmp_wt_a2, tab = 1 },
 					}
 				end,
 				tabs = function()
@@ -477,7 +511,7 @@ test("Complete task command: branchless card closes live Agent Pane & marks Done
 	equal(proj.src_map["a2"].lane, "Review", "card A2 stays in Review lane on conflict")
 	assert(proj.src_map["a2"].body:find("🌿 A2", 1, true) ~= nil, "card A2 retains 🌿 A2 on conflict")
 	equal(#terminal_spawns, 1, "spawned 1 new omp session for conflict resolution")
-	equal(terminal_spawns[1].cwd, tmp_root .. "/.worktrunk/worktrees/A2", "spawned omp in existing worktree directory")
+	equal(terminal_spawns[1].cwd, tmp_wt_a2, "spawned omp in existing sibling worktree directory")
 	equal(#registered_drafts, 1, "registered conflict draft in draft_manager")
 	equal(registered_drafts[1].worktree_branch, "A2", "conflict draft bound to worktree_branch A2")
 	assert(
@@ -560,7 +594,8 @@ test("Complete task command: branchless card closes live Agent Pane & marks Done
 		"B1 was checkpointed (🌿 B1 stripped, 💬 sid3 kept) while 🌿 B2 remains intact"
 	)
 	equal(#terminal_spawns, 1, "spawned omp for B2 failure")
-	equal(terminal_spawns[1].cwd, tmp_root, "fallback to repo_cwd when .worktrunk/worktrees/B2 does not exist")
+	equal(terminal_spawns[1].cwd, tmp_root, "fallback to repo_cwd when worktree for B2 does not exist")
+	pcall(tern.fs.remove, tmp_wt_a2)
 	equal(registered_drafts[1].worktree_branch, "B2", "draft bound to B2")
 
 end)
@@ -585,9 +620,11 @@ test("Add task command and Edit Task Link Session enforce board-wide session exc
 	local sid_untitled = "33333333-aaaa-bbbb-cccc-333333333333"
 	local sid_pasted = "99999999-8888-7777-6666-555555555555"
 
+	local tmp_wt_auth = tmp_home .. "/workspace.feat-auth"
+	seed_git_worktree(tmp_root, tmp_wt_auth, "feat-auth", "feat-auth")
 	local enc_cwd = omp.encode_cwd(tmp_root, tmp_home)
 	local main_sess_dir = tmp_home .. "/.omp/agent/sessions/" .. enc_cwd
-	local wt_sess_dir = tmp_home .. "/.omp/agent/sessions/" .. enc_cwd .. "-.worktrunk-worktrees-feat-auth"
+	local wt_sess_dir = tmp_home .. "/.omp/agent/sessions/" .. omp.encode_cwd(tmp_wt_auth, tmp_home)
 	pcall(tern.fs.mkdir, tmp_home .. "/.omp")
 	pcall(tern.fs.mkdir, tmp_home .. "/.omp/agent")
 	pcall(tern.fs.mkdir, tmp_home .. "/.omp/agent/sessions")
@@ -887,7 +924,9 @@ test("omp Agent Pane Add task: single/multi board matching, tag_sessions auto-ta
 
 	local sid_agent = "44444444-aaaa-bbbb-cccc-444444444444"
 	local sid_multi = "55555555-aaaa-bbbb-cccc-555555555555"
-	local enc_api_wt = omp.encode_cwd(tmp_api, tmp_home) .. "-.worktrunk-worktrees-feat-auth"
+	local tmp_api_wt = tmp_base .. "/api-service.feat-auth"
+	seed_git_worktree(tmp_api, tmp_api_wt, "feat-auth", "feat-auth")
+	local enc_api_wt = omp.encode_cwd(tmp_api_wt, tmp_home)
 	local sess_dir = tmp_home .. "/.omp/agent/sessions/" .. enc_api_wt
 	pcall(tern.fs.mkdir, tmp_home .. "/.omp")
 	pcall(tern.fs.mkdir, tmp_home .. "/.omp/agent")
@@ -944,7 +983,7 @@ test("omp Agent Pane Add task: single/multi board matching, tag_sessions auto-ta
 	local focused_pane: any = {
 		pane = 8801,
 		kind = "agent",
-		cwd = tmp_api .. "/.worktrunk/worktrees/feat-auth",
+		cwd = tmp_api_wt,
 		program = "/bin/zsh",
 	}
 	local agent_blocks: { any } = {
@@ -1093,7 +1132,7 @@ test("omp Agent Pane Add task: single/multi board matching, tag_sessions auto-ta
 	focused_pane = {
 		pane = 8801,
 		kind = "agent",
-		cwd = tmp_api .. "/.worktrunk/worktrees/feat-auth",
+		cwd = tmp_api_wt,
 		program = "/bin/zsh",
 	}
 	last_opened_block_kind = nil
@@ -1125,7 +1164,7 @@ test("omp Agent Pane Add task: single/multi board matching, tag_sessions auto-ta
 	focused_pane = {
 		pane = 8801,
 		kind = "agent",
-		cwd = tmp_api .. "/.worktrunk/worktrees/feat-auth",
+		cwd = tmp_api_wt,
 		program = "/bin/zsh",
 	}
 	toasts = {}
@@ -1826,9 +1865,13 @@ test("orchestrator.heal_untitled_links_for_project batches head -n 1 and caches 
 	command_env.cached_home = home
 
 	local cwd = "/Users/tester/work/demo"
+	local wt_cwd = "/Users/tester/work/demo.A2"
+	worktree_index.replace_for_main(state.worktree_index, cwd, {
+		{ path = wt_cwd, main_root = cwd, branch = "A2" },
+	})
 	local root_dir = omp.sessions_root_dir(home)
 	local main_enc = omp.encode_cwd(cwd, home)
-	local wt_enc = main_enc .. "-.worktrunk-worktrees-A2"
+	local wt_enc = omp.encode_cwd(wt_cwd, home)
 	local main_dir = root_dir .. "/" .. main_enc
 	local wt_dir = root_dir .. "/" .. wt_enc
 
@@ -1933,6 +1976,7 @@ test("orchestrator.heal_untitled_links_for_project batches head -n 1 and caches 
 	assert(mutations["a2"] ~= nil, "card a2 mutated")
 	equal(mutations["a2"].title, "Worktree Title", "card a2 title healed")
 	equal(mutations["a2"].branch, "A2", "card a2 worktree branch preserved")
+	worktree_index.remove_path(state.worktree_index, wt_cwd)
 end)
 
 test("orchestrator.heal_untitled_links_for_project yields across timer slices when healing many links within budget", function()
@@ -3999,6 +4043,7 @@ test("Start worktree from linked omp Agent Pane: migration, working guard, stale
 	assert(string.find(spawned_terms[#spawned_terms].command, "omp --resume '", 1, true) == 1, "retried migration resumes quoted unpacked jsonl")
 	pack_lease_busy_remaining = 0
 
+	worktree_index.replace_for_main(state.worktree_index, tmp_root, {})
 	state.projects_by_pid = prev_projects_by_pid
 	command_env.panes.live_panes = prev_live_panes
 	command_env.panes.pane_session_ids = prev_pane_session_ids
@@ -4135,6 +4180,11 @@ test("commands: start-worktree reuses existing worktree, guards main repo & same
 	local src_dir = omp.session_dir_for_cwd(tmp_root, fake_home)
 	local src_file_1 = src_dir .. "/2026-12-18T00-00-01-000Z_" .. sid1 .. ".jsonl"
 	local existing_wt_r3 = tmp_root .. "/.worktrunk/worktrees/feat-r3"
+	worktree_index.upsert(state.worktree_index, {
+		path = existing_wt_r3,
+		main_root = tmp_root,
+		branch = "feat-r3",
+	})
 	local src_dir_r3 = omp.session_dir_for_cwd(existing_wt_r3, fake_home)
 	local src_file_2 = src_dir_r3 .. "/2026-12-18T00-00-02-000Z_" .. sid2 .. ".jsonl"
 
@@ -4446,6 +4496,7 @@ test("commands: start-worktree reuses existing worktree, guards main repo & same
 		"fallback failure toast surfaces second attempt error"
 	)
 
+	worktree_index.replace_for_main(state.worktree_index, tmp_root, {})
 	state.projects_by_pid = prev_projects_by_pid
 	command_env.panes.live_panes = prev_live_panes
 	command_env.panes.pane_session_ids = prev_pane_session_ids
@@ -5153,20 +5204,32 @@ test("Persisted KV TTL guards reject large negative clock jumps (cross-restart s
 	pcall(tern.fs.remove, tmp_root)
 end)
 
-test("Worktree branch sanitize resolves slash branches (feat/login -> feat-login) across paths, omp lookup, and pane closing", function()
+test("Git native worktree metadata resolves arbitrary sibling slash branches (feat/login) across git_worktree, omp lookup, and pane closing", function()
 	local tmp_root = "/tmp/tern-board-wt-slash-" .. tostring(os.time())
-	local sanitized_wt = tmp_root .. "/.worktrunk/worktrees/feat-login"
+	local sibling_wt = tmp_root .. ".feat-login"
 	pcall(tern.fs.remove, tmp_root)
-	tern.fs.mkdir(sanitized_wt)
+	pcall(tern.fs.remove, sibling_wt)
+	seed_git_worktree(tmp_root, sibling_wt, "feat-login", "feat/login")
 
-	local resolved_dir, exists = paths.resolve_worktree_dir_for_branch(tmp_root, "feat/login", paths.is_existing_dir)
-	equal(exists, true, "resolve_worktree_dir_for_branch finds sanitized feat-login dir for feat/login")
-	equal(resolved_dir, paths.normalize(sanitized_wt), "resolved path points to sanitized worktree dir")
+	local resolved_dir, exists = git_worktree.resolve_dir_for_branch(
+		tmp_root,
+		"feat/login",
+		tern.fs.list,
+		tern.fs.read,
+		tern.fs.exists
+	)
+	equal(exists, true, "git_worktree.resolve_dir_for_branch finds sibling dir for feat/login")
+	equal(resolved_dir, paths.normalize(sibling_wt), "resolved path points to sibling worktree dir")
+
+	local active_wts = git_worktree.list_repo_worktrees(tmp_root, tern.fs.list, tern.fs.read, tern.fs.exists)
+	equal(#active_wts, 1, "list_repo_worktrees finds 1 active worktree")
+	equal(active_wts[1].branch, "feat/login", "real slash branch preserved from .git/worktrees/*/HEAD")
+	worktree_index.replace_for_main(state.worktree_index, tmp_root, active_wts)
 
 	local fake_home = tmp_root .. "/home"
 	local sid = "99999999-aaaa-bbbb-cccc-dddddddddddd"
-	local expected_sdir = omp.candidate_session_dirs_for_cwd(sanitized_wt, fake_home)[1]
-	local found_path, found_cwd = omp.resolve_jsonl_path(
+	local expected_sdir = omp.candidate_session_dirs_for_cwd(sibling_wt, fake_home)[1]
+	local found_path, found_cwd, found_branch = omp.resolve_jsonl_path(
 		tmp_root,
 		fake_home,
 		sid,
@@ -5176,17 +5239,19 @@ test("Worktree branch sanitize resolves slash branches (feat/login -> feat-login
 				return { "2026-12-20T12-00-00Z_" .. sid .. ".jsonl" }
 			end
 			error("no such dir")
-		end
+		end,
+		active_wts
 	)
-	equal(found_path, expected_sdir .. "/2026-12-20T12-00-00Z_" .. sid .. ".jsonl", "omp.resolve_jsonl_path finds session under sanitized worktree dir")
-	equal(found_cwd, paths.normalize(sanitized_wt), "omp.resolve_jsonl_path returns sanitized worktree cwd")
+	equal(found_path, expected_sdir .. "/2026-12-20T12-00-00Z_" .. sid .. ".jsonl", "omp.resolve_jsonl_path finds session under sibling worktree dir")
+	equal(found_cwd, paths.normalize(sibling_wt), "omp.resolve_jsonl_path returns sibling worktree cwd")
+	equal(found_branch, "feat/login", "omp.resolve_jsonl_path preserves real branch feat/login")
 
 	local closed_panes: { number } = {}
 	local fake_cx = {
 		session = {
 			panes = function()
 				return {
-					{ pane = 8101, cwd = sanitized_wt .. "/src", kind = "terminal" },
+					{ pane = 8101, cwd = sibling_wt .. "/src", kind = "terminal" },
 				}
 			end,
 		},
@@ -5197,10 +5262,12 @@ test("Worktree branch sanitize resolves slash branches (feat/login -> feat-login
 		},
 	} :: any
 	local closed = command_env.close_card_session_panes(fake_cx, "", "feat/login", tmp_root)
-	equal(closed[8101], true, "close_card_session_panes closes pane inside sanitized feat-login worktree")
-	equal(#closed_panes, 1, "layout:close invoked for sanitized worktree pane")
+	equal(closed[8101], true, "close_card_session_panes closes pane inside sibling feat/login worktree via worktree_index")
+	equal(#closed_panes, 1, "layout:close invoked for sibling worktree pane")
 
+	worktree_index.remove_path(state.worktree_index, sibling_wt)
 	pcall(tern.fs.remove, tmp_root)
+	pcall(tern.fs.remove, sibling_wt)
 end)
 
 test("Open session defers terminal spawn across Tern Session switch and aborts on session drift", function()
@@ -5825,29 +5892,34 @@ test("start_session_for_task and start_worktree_for_task include stripped body n
 	pcall(tern.fs.remove, root)
 end)
 
-test("R-10: outside-$HOME `--...--` encoded session dirs discover worktrees and infer clean branch names without `--` suffix", function()
+test("R-10: outside-$HOME `--...--` encoded session dirs discover active worktrees and fallback globally by UUID for deleted worktrees", function()
 	equal((omp :: any).get_default_home, nil, "dead omp.get_default_home export removed")
+	equal((omp :: any).infer_worktree_branch_from_path, nil, "legacy infer_worktree_branch_from_path removed")
 	local home = "/Users/tester"
 	local outside_cwd = "/Volumes/ExtDisk/my-repo"
-	local wt_cwd = outside_cwd .. "/.worktrunk/worktrees/A1"
+	local wt_cwd = "/Volumes/ExtDisk/my-repo.A1"
+	local deleted_wt_cwd = "/Volumes/ExtDisk/my-repo.old-merged"
 	equal(omp.encode_cwd(outside_cwd, home), "--Volumes-ExtDisk-my-repo--", "outside-home main repo encoded with --...--")
 	equal(
 		omp.encode_cwd(wt_cwd, home),
-		"--Volumes-ExtDisk-my-repo-.worktrunk-worktrees-A1--",
-		"outside-home worktree encoded with single dash join and trailing --"
+		"--Volumes-ExtDisk-my-repo.A1--",
+		"outside-home sibling worktree encoded with --...--"
 	)
 
 	local sid_main = "aaaa1111-1111-1111-1111-111111111111"
 	local sid_wt = "bbbb2222-2222-2222-2222-222222222222"
+	local sid_deleted = "cccc3333-3333-3333-3333-333333333333"
 	local root_sessions = home .. "/.omp/agent/sessions"
-	local wt_dir = root_sessions .. "/--Volumes-ExtDisk-my-repo-.worktrunk-worktrees-A1--"
+	local wt_dir = root_sessions .. "/--Volumes-ExtDisk-my-repo.A1--"
+	local deleted_dir = root_sessions .. "/" .. omp.encode_cwd(deleted_wt_cwd, home)
 	local wt_file = wt_dir .. "/2026-12-22T09-00-00-000Z_" .. sid_wt .. ".jsonl"
+	local deleted_file = deleted_dir .. "/2026-12-20T09-00-00-000Z_" .. sid_deleted .. ".jsonl"
 
 	local mock_fs: { [string]: { string } } = {
 		[root_sessions] = {
 			"--Volumes-ExtDisk-my-repo--",
-			"--Volumes-ExtDisk-my-repo-.worktrunk-worktrees-A1--",
-			"--Volumes-ExtDisk-my-repo-.worktrunk-worktrees-missing-tail",
+			"--Volumes-ExtDisk-my-repo.A1--",
+			omp.encode_cwd(deleted_wt_cwd, home),
 		},
 		[root_sessions .. "/--Volumes-ExtDisk-my-repo--"] = {
 			"2026-12-22T08-00-00-000Z_" .. sid_main .. ".jsonl",
@@ -5855,20 +5927,21 @@ test("R-10: outside-$HOME `--...--` encoded session dirs discover worktrees and 
 		[wt_dir] = {
 			"2026-12-22T09-00-00-000Z_" .. sid_wt .. ".jsonl",
 		},
+		[deleted_dir] = {
+			"2026-12-20T09-00-00-000Z_" .. sid_deleted .. ".jsonl",
+		},
 	}
 
+	local active_wts: { worktree_index.WorktreeEntry } = {
+		{ path = wt_cwd, main_root = outside_cwd, branch = "feat/A1" },
+	}
 	local discovered = omp.discover_session_dirs_for_cwd(outside_cwd, home, function(d: string)
 		return mock_fs[d] or {}
-	end)
-	equal(#discovered, 2, "discovers outside-home main dir + valid `--`-suffixed worktree dir (rejects missing `--` tail)")
+	end, active_wts)
+	equal(#discovered, 2, "discovers only outside-home main dir + active worktree dir (deleted worktree omitted)")
 	equal(discovered[1].worktree_branch, nil, "1st dir is main repo")
-	equal(discovered[2].worktree_branch, "A1", "2nd dir extracted clean branch A1 without trailing --")
-
-	equal(
-		omp.infer_worktree_branch_from_path(wt_file, home),
-		"A1",
-		"infer_worktree_branch_from_path strips trailing -- from outside-home session dir"
-	)
+	equal(discovered[2].worktree_branch, "feat/A1", "2nd dir carries real branch feat/A1")
+	equal(discovered[2].worktree_path, wt_cwd, "2nd dir carries actual sibling worktree path")
 
 	local resolved_path, resolved_cwd, resolved_br = omp.resolve_jsonl_path(
 		outside_cwd,
@@ -5877,11 +5950,27 @@ test("R-10: outside-$HOME `--...--` encoded session dirs discover worktrees and 
 		nil,
 		function(d: string)
 			return mock_fs[d] or {}
-		end
+		end,
+		active_wts
 	)
-	equal(resolved_path, wt_file, "resolve_jsonl_path locates outside-home worktree jsonl")
-	equal(resolved_cwd, wt_cwd, "resolve_jsonl_path maps outside-home worktree cwd")
-	equal(resolved_br, "A1", "resolve_jsonl_path returns clean branch A1")
+	equal(resolved_path, wt_file, "resolve_jsonl_path locates outside-home active worktree jsonl")
+	equal(resolved_cwd, wt_cwd, "resolve_jsonl_path maps outside-home active worktree cwd")
+	equal(resolved_br, "feat/A1", "resolve_jsonl_path returns real branch feat/A1")
+
+	-- 已合并删除的 Worktree 历史会话：不出现在 discover/list_sessions，但凭 UUID 全局兜底仍可找回并回退到主仓 cwd
+	local del_path, del_cwd, del_br = omp.resolve_jsonl_path(
+		outside_cwd,
+		home,
+		sid_deleted,
+		nil,
+		function(d: string)
+			return mock_fs[d] or {}
+		end,
+		active_wts
+	)
+	equal(del_path, deleted_file, "deleted worktree session still found via global UUID fallback")
+	equal(del_cwd, outside_cwd, "deleted worktree session falls back to main repo cwd")
+	equal(del_br, nil, "deleted worktree session preserves requested nil branch")
 end)
 
 test("R-21: parse_wt_merge_result ignores absent-like hook output and merge_worktree_for_card double-checks git refs/heads/<branch>", function()
@@ -5988,7 +6077,10 @@ test("R-22: close_card_session_panes guards remote/block/foreign-task panes and 
 	command_env.panes:reset()
 
 	local repo_cwd = "/tmp/r22-guard-repo"
-	local wt_a2 = repo_cwd .. "/.worktrunk/worktrees/A2"
+	local wt_a2 = "/tmp/r22-guard-repo.A2"
+	worktree_index.replace_for_main(state.worktree_index, repo_cwd, {
+		{ path = wt_a2, main_root = repo_cwd, branch = "A2" },
+	})
 	local own_sid = "11111111-aaaa-bbbb-cccc-000000000001"
 	local foreign_sid = "22222222-aaaa-bbbb-cccc-000000000002"
 	local closed_ids: { [number]: boolean } = {}
@@ -6029,6 +6121,7 @@ test("R-22: close_card_session_panes guards remote/block/foreign-task panes and 
 	equal(closed_ids[9403], nil, "never closes block pane")
 	equal(closed_ids[9404], nil, "never closes agent pane bound to another task")
 	equal(command_env.panes.linked_task_by_pane[9404], "OTHER99", "foreign agent pane registration untouched")
+	worktree_index.remove_path(state.worktree_index, wt_a2)
 
 	-- 第二部分：Host 模式跨 Reload 恢复（新 Window VM 中 proj.src_map 为空 `{}`），多分支合入仍精准关闭主仓与各分支关联窗格
 	local tmp_root = "/tmp/tern-board-r22-host-reload"
@@ -6209,6 +6302,149 @@ test("R-22: close_card_session_panes guards remote/block/foreign-task panes and 
 		command_env.set_hooks(prev_hooks)
 	end
 	pcall(tern.fs.remove, tmp_root)
+end)
+
+test("git_worktree metadata edges: relative gitdir, bare repo, detached HEAD, pruned dead entries, submodule exclusion, and scanner nested-worktree skip", function()
+	local base = "/tmp/tern-board-git-wt-edges-" .. tostring(os.time())
+	local main_repo = base .. "/repo"
+	local sibling_abs = base .. "/repo.feat-slash"
+	local sibling_rel = base .. "/repo.rel-wt"
+	local detached_wt = base .. "/repo.detached"
+	local gone_wt = base .. "/repo.deleted-unpruned"
+	local submodule_dir = main_repo .. "/vendor/sub"
+	local nested_wt = main_repo .. "/worktrees/nested-a"
+	local nested_plain_repo = main_repo .. "/subrepo"
+	pcall(tern.fs.remove, base)
+
+	-- 1. 主仓 + 绝对路径 worktree + 相对路径 worktree + detached worktree + 已删未 prune 的幽灵 worktree
+	seed_git_worktree(main_repo, sibling_abs, "feat-slash", "feat/oauth/v2")
+	seed_git_worktree(main_repo, detached_wt, "detached", nil)
+	seed_git_worktree(main_repo, nested_wt, "nested-a", "feat/nested")
+
+	-- 相对路径 gitdir（Git 2.48+ extensions.relativeWorktrees）
+	local rel_meta = main_repo .. "/.git/worktrees/rel-wt"
+	pcall(tern.fs.mkdir, rel_meta)
+	pcall(tern.fs.mkdir, sibling_rel .. "/src/deep")
+	tern.fs.write(rel_meta .. "/gitdir", "../../../../repo.rel-wt/.git\n")
+	tern.fs.write(rel_meta .. "/commondir", "../..\n")
+	tern.fs.write(rel_meta .. "/HEAD", "ref: refs/heads/fix/rel-path\n")
+	tern.fs.write(sibling_rel .. "/.git", "gitdir: ../repo/.git/worktrees/rel-wt\n")
+
+	-- 已手动删目录但尚未 `git worktree prune` 的过期条目
+	local gone_meta = main_repo .. "/.git/worktrees/gone"
+	pcall(tern.fs.mkdir, gone_meta)
+	tern.fs.write(gone_meta .. "/gitdir", gone_wt .. "/.git\n")
+	tern.fs.write(gone_meta .. "/commondir", "../..\n")
+	tern.fs.write(gone_meta .. "/HEAD", "ref: refs/heads/stale\n")
+
+	-- Git submodule（`.git` 文件指向 `.git/modules/sub`，无 `commondir`/`gitdir`）
+	pcall(tern.fs.mkdir, main_repo .. "/.git/modules/sub")
+	pcall(tern.fs.mkdir, submodule_dir)
+	tern.fs.write(main_repo .. "/.git/modules/sub/HEAD", "ref: refs/heads/main\n")
+	tern.fs.write(submodule_dir .. "/.git", "gitdir: ../../.git/modules/sub\n")
+
+	-- 嵌套普通独立 Git 子仓（`.git` 是目录）
+	pcall(tern.fs.mkdir, nested_plain_repo .. "/.git")
+	tern.fs.write(nested_plain_repo .. "/.git/HEAD", "ref: refs/heads/main\n")
+
+	-- 验证 list_repo_worktrees：过滤掉不存在的 gone_wt，保留全部 4 个存活 worktree
+	local listed = git_worktree.list_repo_worktrees(main_repo, tern.fs.list, tern.fs.read, tern.fs.exists)
+	equal(#listed, 4, "list_repo_worktrees returns 4 live worktrees and filters dead unpruned entry")
+	local by_path: { [string]: worktree_index.WorktreeEntry } = {}
+	for _, item in ipairs(listed) do
+		by_path[item.path] = item
+	end
+	assert(by_path[paths.normalize(sibling_abs)] ~= nil, "absolute sibling worktree listed")
+	equal(by_path[paths.normalize(sibling_abs)].branch, "feat/oauth/v2", "multi-slash real branch preserved")
+	assert(by_path[paths.normalize(sibling_rel)] ~= nil, "relative-gitdir sibling worktree listed")
+	equal(by_path[paths.normalize(sibling_rel)].branch, "fix/rel-path", "relative-gitdir branch preserved")
+	assert(by_path[paths.normalize(detached_wt)] ~= nil, "detached worktree listed")
+	equal(by_path[paths.normalize(detached_wt)].branch, nil, "detached HEAD yields nil branch")
+	equal(by_path[paths.normalize(gone_wt)], nil, "dead unpruned worktree filtered when fs_exists provided")
+
+	-- 验证 inspect_cwd：深层子目录反查、主仓返回 nil、submodule 绝不误判
+	local insp_rel = git_worktree.inspect_cwd(sibling_rel .. "/src/deep", tern.fs.exists, tern.fs.read)
+	assert(insp_rel ~= nil, "inspect_cwd resolves deep subdirectory inside relative-gitdir worktree")
+	if insp_rel then
+		equal(insp_rel.path, paths.normalize(sibling_rel), "inspect_cwd returns worktree root")
+		equal(insp_rel.main_root, paths.normalize(main_repo), "inspect_cwd resolves main_root via commondir")
+		equal(insp_rel.branch, "fix/rel-path", "inspect_cwd returns real HEAD branch")
+	end
+	equal(git_worktree.inspect_cwd(main_repo, tern.fs.exists, tern.fs.read), nil, "main repo .git dir returns nil")
+	equal(git_worktree.inspect_cwd(submodule_dir, tern.fs.exists, tern.fs.read), nil, "git submodule is NOT misclassified as linked worktree")
+
+	-- 2. Bare repo 布局兼容
+	local bare_repo = base .. "/bare.git"
+	local bare_wt = base .. "/bare-feat"
+	pcall(tern.fs.mkdir, bare_repo .. "/worktrees/bare-feat")
+	pcall(tern.fs.mkdir, bare_wt)
+	tern.fs.write(bare_repo .. "/HEAD", "ref: refs/heads/main\n")
+	tern.fs.write(bare_repo .. "/worktrees/bare-feat/gitdir", bare_wt .. "/.git\n")
+	tern.fs.write(bare_repo .. "/worktrees/bare-feat/commondir", "../..\n")
+	tern.fs.write(bare_repo .. "/worktrees/bare-feat/HEAD", "ref: refs/heads/feat/bare\n")
+	tern.fs.write(bare_wt .. "/.git", "gitdir: " .. bare_repo .. "/worktrees/bare-feat\n")
+	local bare_listed = git_worktree.list_repo_worktrees(bare_repo, tern.fs.list, tern.fs.read, tern.fs.exists)
+	equal(#bare_listed, 1, "bare repo lists linked worktree")
+	equal(bare_listed[1].branch, "feat/bare", "bare repo worktree branch parsed")
+	local insp_bare = git_worktree.inspect_cwd(bare_wt, tern.fs.exists, tern.fs.read)
+	assert(insp_bare ~= nil and insp_bare.main_root == paths.normalize(bare_repo), "inspect_cwd resolves bare repo main_root")
+
+	-- 3. Monorepo 子目录映射
+	local mono_idx = worktree_index.new()
+	worktree_index.replace_for_main(mono_idx, main_repo, listed)
+	local ok_mono, br_mono = worktree_index.match_base_or_worktree(
+		mono_idx,
+		sibling_abs .. "/packages/api/src",
+		main_repo .. "/packages/api"
+	)
+	equal(ok_mono, true, "monorepo subpackage matches corresponding subdir in sibling worktree")
+	equal(br_mono, "feat/oauth/v2", "monorepo subpackage yields real branch")
+	local ok_other_pkg, _ = worktree_index.match_base_or_worktree(
+		mono_idx,
+		sibling_abs .. "/packages/web",
+		main_repo .. "/packages/api"
+	)
+	equal(ok_other_pkg, false, "monorepo subpackage rejects unrelated sibling package inside worktree")
+
+	-- 4. scanner 跳过仓库内非隐藏嵌套 linked worktree（防重复 ID），但不误伤普通独立子仓或 submodule
+	tern.fs.write(main_repo .. "/TASKS.md", "- [ ] Root task 🆔 R1\n")
+	tern.fs.write(nested_wt .. "/TASKS.md", "- [ ] Duplicate inside nested worktree 🆔 R1\n")
+	tern.fs.write(nested_plain_repo .. "/TASKS.md", "- [ ] Legit subrepo task 🆔 R2\n")
+	tern.fs.write(submodule_dir .. "/TASKS.md", "- [ ] Legit submodule task 🆔 R3\n")
+
+	local scan_cfg: config.BoardConfig = {
+		root = main_repo,
+		pid = "scan-wt-skip-1",
+		name = "scan-wt-skip",
+		scan_paths = { main_repo },
+		inbox_path = main_repo .. "/TASKS.md",
+		scan_interval_ms = 60000,
+		agent_cwd = main_repo,
+	}
+	local scan_proj = state.new_project_state(scan_cfg, base .. "/data")
+	local scan_result: source_sync.ScanCommitResult? = nil
+	scanner.run(scan_proj, nil, function(res)
+		scan_result = res
+	end, nil, {
+		now_ms = function() return 1000 end,
+		timer = function(_ms, fn) fn(nil) end,
+		fs_exists = tern.fs.exists,
+		fs_list = tern.fs.list,
+		read_file = function(p: string, max_bytes: number?): (string?, string?)
+			local ok_r, data = pcall(tern.fs.read, p, max_bytes)
+			if ok_r and type(data) == "string" then
+				return data, nil
+			end
+			return nil, tostring(data)
+		end,
+	})
+	assert(scan_result ~= nil, "scanner completed")
+	assert(scan_proj.src_map["r1"] ~= nil, "root task R1 scanned")
+	equal(scan_proj.duplicate_keys["r1"], nil, "nested linked worktree skipped -> no false duplicate ID R1")
+	assert(scan_proj.src_map["r2"] ~= nil, "nested plain git subrepo task R2 NOT skipped")
+	assert(scan_proj.src_map["r3"] ~= nil, "git submodule task R3 NOT skipped")
+
+	pcall(tern.fs.remove, base)
 end)
 
 return cases

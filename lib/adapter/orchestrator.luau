@@ -17,6 +17,7 @@ local state = require("../domain/state")
 local status = require("../domain/status")
 local sync_client = require("./sync_client")
 local text = require("../domain/text")
+local worktree_index = require("../domain/worktree_index")
 
 local orchestrator = {}
 
@@ -300,6 +301,111 @@ local function save_known_project_roots()
 	end
 end
 
+local WT_INSPECT_MISS_TTL_MS = 5000
+local wt_inspect_miss_until_ms: { [string]: number } = {}
+
+local function safe_now_ms(): number
+	local ok_h, host = pcall(cmd_ports.host)
+	if ok_h and host ~= nil and host.now_ms ~= nil then
+		local ok_n, now = pcall(host.now_ms)
+		if ok_n and type(now) == "number" then
+			return now
+		end
+	end
+	if tern and tern.now then
+		local ok_n, now = pcall(tern.now)
+		if ok_n and type(now) == "number" then
+			return now
+		end
+	end
+	return 0
+end
+
+local function refresh_project_worktrees(cfg: config.BoardConfig)
+	local ok_w, wt_port = pcall(cmd_ports.worktree)
+	if not ok_w or wt_port == nil or wt_port.list_repo_worktrees == nil then
+		return
+	end
+	local fs_list_fn = if tern and tern.fs then tern.fs.list else nil
+	local fs_read_fn = if tern and tern.fs then tern.fs.read else nil
+	local fs_exists_fn = if tern and tern.fs then tern.fs.exists else nil
+	if fs_list_fn == nil or fs_read_fn == nil then
+		return
+	end
+	local bases: { string } = {}
+	local seen_base: { [string]: boolean } = {}
+	local function add_base(raw: string?)
+		if type(raw) ~= "string" or raw == "" then
+			return
+		end
+		local norm = path_util.normalize(raw)
+		if norm == "" or norm == "." or path_util.is_root(norm) then
+			return
+		end
+		local key = path_util.canonical_compare_key(path_util.strip_macos_private_prefix(norm))
+		if not seen_base[key] then
+			seen_base[key] = true
+			table.insert(bases, norm)
+		end
+	end
+	add_base(cfg.root)
+	add_base(cfg.agent_cwd)
+	for _, target in pairs(cfg.tag_sessions or {}) do
+		if type(target) == "table" then
+			add_base(target.cwd)
+		end
+	end
+	local refreshed_main: { [string]: boolean } = {}
+	for _, base in ipairs(bases) do
+		local ok_l, entries = pcall(wt_port.list_repo_worktrees, base, fs_list_fn, fs_read_fn, fs_exists_fn)
+		if ok_l and type(entries) == "table" then
+			local main_root = if #entries > 0 then entries[1].main_root else base
+			local main_key = path_util.canonical_compare_key(path_util.strip_macos_private_prefix(main_root))
+			if not refreshed_main[main_key] then
+				refreshed_main[main_key] = true
+				worktree_index.replace_for_main(state.worktree_index, main_root, entries)
+			end
+		end
+	end
+end
+
+-- 按需懒探测未知本地 `cwd` 是否为某个已注册项目的 linked worktree（带 5s 负缓存，避免在聚焦/状态事件中反复读盘）。
+local function ensure_worktree_for_cwd(raw_cwd: string?): boolean
+	if type(raw_cwd) ~= "string" or raw_cwd == "" then
+		return false
+	end
+	if #status.match_projects_for_agent_cwd(raw_cwd, state.projects_by_pid, state.worktree_index) > 0 then
+		return false
+	end
+	local norm = path_util.normalize(text.trim(raw_cwd))
+	if norm == "" or norm == "." or path_util.is_root(norm) then
+		return false
+	end
+	local key = path_util.canonical_compare_key(path_util.strip_macos_private_prefix(norm))
+	local now = safe_now_ms()
+	local miss_until = wt_inspect_miss_until_ms[key]
+	if miss_until ~= nil and now < miss_until then
+		return false
+	end
+	local ok_w, wt_port = pcall(cmd_ports.worktree)
+	if not ok_w or wt_port == nil or wt_port.inspect_cwd == nil then
+		return false
+	end
+	local fs_exists_fn = if tern and tern.fs then tern.fs.exists else nil
+	local fs_read_fn = if tern and tern.fs then tern.fs.read else nil
+	if fs_exists_fn == nil or fs_read_fn == nil then
+		return false
+	end
+	local ok_i, entry = pcall(wt_port.inspect_cwd, norm, fs_exists_fn, fs_read_fn)
+	if ok_i and entry ~= nil then
+		wt_inspect_miss_until_ms[key] = nil
+		worktree_index.upsert(state.worktree_index, entry)
+		return true
+	end
+	wt_inspect_miss_until_ms[key] = now + WT_INSPECT_MISS_TTL_MS
+	return false
+end
+
 -- 核心不变量 1：仅当 `<root>/.tern/board.json` 直接存在时才注册或刷新项目。
 function orchestrator.register_or_refresh_project(
 	root: string,
@@ -328,6 +434,7 @@ function orchestrator.register_or_refresh_project(
 			end
 		end
 		state.register_project(existing)
+		refresh_project_worktrees(cfg)
 		if not skip_save_roots then
 			save_known_project_roots()
 		end
@@ -336,6 +443,7 @@ function orchestrator.register_or_refresh_project(
 
 	local proj = state.new_project_state(cfg, nil)
 	state.register_project(proj)
+	refresh_project_worktrees(cfg)
 	if not skip_save_roots then
 		save_known_project_roots()
 	end
@@ -469,6 +577,19 @@ function orchestrator.heal_untitled_links_for_project(
 	local timer_fn = if custom_deps and custom_deps.timer then custom_deps.timer else heal_default_timer
 	local mutate_fn = if custom_deps and custom_deps.mutate_card then custom_deps.mutate_card else source_sync.mutate_card
 	local agent_port = cmd_ports.agent()
+	local known_wts: { worktree_index.WorktreeEntry } = worktree_index.list_for_base(state.worktree_index, proj.cfg.agent_cwd)
+	if custom_deps == nil then
+		local ok_w, wt_port = pcall(cmd_ports.worktree)
+		if ok_w and wt_port ~= nil and wt_port.list_repo_worktrees ~= nil then
+			local fs_exists_fn = if tern and tern.fs then tern.fs.exists else nil
+			local ok_l, fresh_wts =
+				pcall(wt_port.list_repo_worktrees, proj.cfg.agent_cwd, fs_list_fn, fs_read_fn, fs_exists_fn)
+			if ok_l and type(fresh_wts) == "table" and #fresh_wts > 0 then
+				worktree_index.replace_for_main(state.worktree_index, fresh_wts[1].main_root, fresh_wts)
+				known_wts = fresh_wts
+			end
+		end
+	end
 
 	source_sync.heal_untitled_links_for_project(proj, {
 		home = cmd_ports.host().cached_home(),
@@ -478,6 +599,7 @@ function orchestrator.heal_untitled_links_for_project(
 		json_decode = json_decode_fn,
 		now_ms = now_fn,
 		resolve_jsonl_paths_batch = agent_port.resolve_jsonl_paths_batch :: any,
+		known_worktrees = known_wts,
 		read_first_line_titles_batch = function(paths_list: { string }, pr: any, fr: any, jd: any, init_cx: any, on_done: any)
 			agent_port.read_first_line_titles_batch(
 				paths_list,
@@ -996,7 +1118,8 @@ function orchestrator.on_focus(ev: FocusEvent, cx: WindowCx)
 		return
 	end
 	if info.kind == "agent" then
-		if refresh_omp_agent_panes_from_cx(cx, ev.pane) then
+		local wt_discovered = ensure_worktree_for_cwd(info.cwd)
+		if refresh_omp_agent_panes_from_cx(cx, ev.pane) or wt_discovered then
 			refresh_chrome()
 		end
 		if cmd_ports.host().panes.omp_agent_panes[ev.pane] == true then
@@ -1029,6 +1152,10 @@ function orchestrator.on_cwd(ev: CwdEvent, cx: WindowCx)
 	end
 	local root = cmd_ports.fs().find_project_in_cwd(ev.path, tern.fs.exists)
 	if not root then
+		if ensure_worktree_for_cwd(ev.path) then
+			refresh_chrome()
+			commands.sync_agent_tab_colors(cx)
+		end
 		return
 	end
 	local proj, _ = orchestrator.register_or_refresh_project(root, false, cx)
@@ -1050,8 +1177,15 @@ function orchestrator.on_agent_state(ev: AgentStateEvent, cx: WindowCx)
 	end
 	local omp_changed = refresh_omp_agent_panes_from_cx(cx, ev.pane)
 	local panes = cmd_ports.host().panes
+	local wt_discovered = false
+	if panes.omp_agent_panes[ev.pane] == true then
+		local info = cmd_ports.host().find_pane_info(cx, ev.pane)
+		if info ~= nil and not status.is_remote_pane(info :: any) then
+			wt_discovered = ensure_worktree_for_cwd(info.cwd)
+		end
+	end
 	local has_pending_bind = panes:has_pending_session_bind(ev.pane, cmd_ports.host().now_ms())
-	if omp_changed or has_pending_bind then
+	if omp_changed or wt_discovered or has_pending_bind then
 		refresh_chrome()
 		commands.sync_agent_tab_colors(cx)
 	end
@@ -1554,12 +1688,13 @@ local function register_status_bar_formatter()
 	tern.chrome.status(function(pane: StatusPaneInfo): { StatusSegment }?
 		local ok, segs = pcall(function()
 			local host = cmd_ports.host()
+			-- 严禁在 4ms 预算的 `chrome.status` 回调内读取 `tern.kv`。
 			return status.format_status_segments(
 				pane :: any,
 				state.projects_by_pid,
 				host.panes.omp_agent_panes,
 				host.panes.linked_task_by_pane,
-				host.read_board_pane_pids()
+				state.worktree_index
 			)
 		end)
 		return if ok then segs else nil

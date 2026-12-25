@@ -215,6 +215,29 @@ function path_util.expand(raw: string, root: string, home: string?): string
 	return path_util.join(root, trimmed)
 end
 
+-- macOS 上 `/var` 与 `/tmp` 为 `/private/var` 与 `/private/tmp` 的符号链接；
+-- 仅用于路径比较键折叠，不改变原始展示路径。
+function path_util.strip_macos_private_prefix(norm_path: string): string
+	if norm_path == "/private/var" or text.starts_with(norm_path, "/private/var/") then
+		return norm_path:sub(9)
+	end
+	if norm_path == "/private/tmp" or text.starts_with(norm_path, "/private/tmp/") then
+		return norm_path:sub(9)
+	end
+	return norm_path
+end
+
+function path_util.resolve_relative(base_dir: string, raw_path: string): string
+	local trimmed = text.trim(raw_path)
+	if trimmed == "" then
+		return path_util.normalize(base_dir)
+	end
+	if path_util.is_absolute(trimmed) then
+		return path_util.normalize(trimmed)
+	end
+	return path_util.join(base_dir, trimmed)
+end
+
 function path_util.canonical_compare_key(path: string, case_insensitive: boolean?): string
 	local norm = path_util.normalize(path)
 	if case_insensitive == true or path_util.is_windows_path(norm) then
@@ -261,58 +284,6 @@ function path_util.config_in_cwd(cwd: string): string
 	return join_under_root(cwd, const.CONFIG_REL_PATH)
 end
 
-function path_util.sanitize_worktree_branch_dir(branch: string): string
-	return (branch:gsub("[/\\]+", "-"))
-end
-
-function path_util.worktree_dir_for_branch(base_dir: string, branch: string): string
-	return join_under_root(base_dir, const.WORKTREE_PATH_INFIX .. branch)
-end
-
--- 兼容 Worktrunk `{{ branch | sanitize }}`（如 `feat/login` -> `feat-login`）与原始分支目录名；优先默认 sanitize 路径。
-function path_util.candidate_worktree_dirs_for_branch(base_dir: string, branch: string): { string }
-	local raw_dir = path_util.worktree_dir_for_branch(base_dir, branch)
-	local sanitized = path_util.sanitize_worktree_branch_dir(branch)
-	local sanitized_dir = path_util.worktree_dir_for_branch(base_dir, sanitized)
-	if sanitized_dir == raw_dir then
-		return { raw_dir }
-	end
-	return { sanitized_dir, raw_dir }
-end
-
--- 判断 `norm_cwd` 是否精确等于 `raw_base` 或位于 `<raw_base>/.worktrunk/worktrees/<branch>[/...]` 下。
-function path_util.match_base_or_worktree_dir(
-	norm_cwd: string,
-	raw_base: string?,
-	case_insensitive: boolean?
-): (boolean, string?)
-	if type(raw_base) ~= "string" or raw_base == "" then
-		return false, nil
-	end
-	local norm_base = path_util.normalize(raw_base)
-	if norm_base == "" or norm_base == "." or path_util.is_root(norm_base) then
-		return false, nil
-	end
-	local norm_target = path_util.normalize(norm_cwd)
-	local ci = case_insensitive == true or path_util.is_windows_path(norm_target) or path_util.is_windows_path(norm_base)
-	local cmp_target = if ci then norm_target:lower() else norm_target
-	local cmp_base = if ci then norm_base:lower() else norm_base
-
-	if cmp_target == cmp_base then
-		return true, nil
-	end
-	local wt_prefix = cmp_base .. const.WORKTREE_PATH_INFIX
-	if cmp_target:sub(1, #wt_prefix) == wt_prefix and #cmp_target > #wt_prefix then
-		-- 从原始大小写的 `norm_target` 提取分支名，保留分支原始大小写。
-		local rest = norm_target:sub(#wt_prefix + 1)
-		local branch = rest:match("^([^/]+)")
-		if branch and branch ~= "" then
-			return true, branch
-		end
-	end
-	return false, nil
-end
-
 function path_util.projects_registry_path(data_root: string?): string
 	return path_util.join(normalize_data_root(data_root), "projects.json")
 end
@@ -333,23 +304,39 @@ function path_util.board_view_prefs_path(data_root: string?): string
 	return path_util.join(normalize_data_root(data_root), "board_view_prefs.json")
 end
 
+-- 若 `target_path` 等于或位于 `dir_path` 内，返回相对路径（相等时返回 `""`）；否则返回 `nil`。
+function path_util.relative_within_dir(
+	target_path: string?,
+	dir_path: string?,
+	case_insensitive: boolean?
+): string?
+	if type(target_path) ~= "string" or type(dir_path) ~= "string" then
+		return nil
+	end
+	local norm_target = path_util.strip_macos_private_prefix(path_util.normalize(text.trim(target_path)))
+	local norm_dir = path_util.strip_macos_private_prefix(path_util.normalize(text.trim(dir_path)))
+	if norm_target == "" or norm_dir == "" or norm_dir == "." or path_util.is_root(norm_dir) then
+		return nil
+	end
+	local ci = case_insensitive == true or path_util.is_windows_path(norm_target) or path_util.is_windows_path(norm_dir)
+	local cmp_target = if ci then norm_target:lower() else norm_target
+	local cmp_dir = if ci then norm_dir:lower() else norm_dir
+	if cmp_target == cmp_dir then
+		return ""
+	end
+	local prefix = cmp_dir .. "/"
+	if text.starts_with(cmp_target, prefix) then
+		return norm_target:sub(#prefix + 1)
+	end
+	return nil
+end
+
 function path_util.is_path_inside_dir(
 	target_path: string?,
 	dir_path: string?,
 	case_insensitive: boolean?
 ): boolean
-	if type(target_path) ~= "string" or type(dir_path) ~= "string" then
-		return false
-	end
-	local norm_target = path_util.normalize(text.trim(target_path))
-	local norm_dir = path_util.normalize(text.trim(dir_path))
-	if norm_target == "" or norm_dir == "" or norm_dir == "." or path_util.is_root(norm_dir) then
-		return false
-	end
-	local ci = case_insensitive == true or path_util.is_windows_path(norm_target) or path_util.is_windows_path(norm_dir)
-	local cmp_target = if ci then norm_target:lower() else norm_target
-	local cmp_dir = if ci then norm_dir:lower() else norm_dir
-	return cmp_target == cmp_dir or text.starts_with(cmp_target, cmp_dir .. "/")
+	return path_util.relative_within_dir(target_path, dir_path, case_insensitive) ~= nil
 end
 
 return path_util

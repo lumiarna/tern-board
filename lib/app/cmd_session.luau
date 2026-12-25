@@ -10,6 +10,7 @@ local state = require("../domain/state")
 local status = require("../domain/status")
 local task_format = require("../domain/task_format")
 local text = require("../domain/text")
+local worktree_index = require("../domain/worktree_index")
 
 local cmd_session = {}
 
@@ -74,7 +75,15 @@ function cmd_session.prompt_and_pick_omp_session(
 	local proc_run = cmd_ports.host().process_run()
 	local fs_list_fn = cmd_ports.host().fs_list()
 	local fs_read_fn = cmd_ports.host().fs_read()
+	local fs_exists_fn = cmd_ports.host().fs_exists()
 	local json_decode = cmd_ports.host().json_decode()
+
+	local known_worktrees = cmd_ports.worktree().list_repo_worktrees(agent_cwd, fs_list_fn, fs_read_fn, fs_exists_fn)
+	if #known_worktrees > 0 then
+		worktree_index.replace_for_main(state.worktree_index, known_worktrees[1].main_root, known_worktrees)
+	else
+		known_worktrees = worktree_index.list_for_base(state.worktree_index, agent_cwd)
+	end
 
 	cmd_ports.agent().list_sessions(
 		agent_cwd,
@@ -114,8 +123,14 @@ function cmd_session.prompt_and_pick_omp_session(
 							prompt_cx:toast("error", err_title or "Agent 会话 ID 无效", err_detail)
 							return
 						end
-						local jsonl_path, _, wt_br =
-							cmd_ports.agent().resolve_jsonl_path(agent_cwd, cmd_ports.host().cached_home(), sid, nil, fs_list_fn)
+						local jsonl_path, _, wt_br = cmd_ports.agent().resolve_jsonl_path(
+							agent_cwd,
+							cmd_ports.host().cached_home(),
+							sid,
+							nil,
+							fs_list_fn,
+							known_worktrees
+						)
 						if jsonl_path then
 							cmd_ports.agent().read_first_line_title(
 								jsonl_path,
@@ -144,7 +159,8 @@ function cmd_session.prompt_and_pick_omp_session(
 				end
 			end)
 		end,
-		cmd_ports.host().timer()
+		cmd_ports.host().timer(),
+		known_worktrees
 	)
 end
 
@@ -297,8 +313,7 @@ function cmd_session.inspect_omp_pane_and_add_task(
 				return
 			end
 
-			local wt_branch = cmd_ports.agent().infer_worktree_branch_from_path(session_file, cmd_ports.host().cached_home())
-				or match_info.worktree_branch
+			local wt_branch = match_info.worktree_branch
 			local extra_tags: { string }? = if match_info.auto_tag and match_info.auto_tag ~= ""
 				then { match_info.auto_tag }
 				else nil
@@ -348,7 +363,18 @@ function cmd_session.run_add_task_from_agent_pane(cx: WindowCx, focused_info: Pa
 		end
 	end
 
-	local matches = status.match_projects_for_agent_cwd(focused_info.cwd, state.projects_by_pid)
+	local matches = status.match_projects_for_agent_cwd(focused_info.cwd, state.projects_by_pid, state.worktree_index)
+	if #matches == 0 and focused_info.cwd and focused_info.cwd ~= "" then
+		local wt_entry = cmd_ports.worktree().inspect_cwd(
+			focused_info.cwd,
+			cmd_ports.host().fs_exists(),
+			cmd_ports.host().fs_read()
+		)
+		if wt_entry ~= nil then
+			worktree_index.upsert(state.worktree_index, wt_entry)
+			matches = status.match_projects_for_agent_cwd(focused_info.cwd, state.projects_by_pid, state.worktree_index)
+		end
+	end
 	if #matches == 0 then
 		cx:toast(
 			"info",
@@ -753,12 +779,23 @@ local function open_chosen_session_link(
 		return
 	end
 
+	local fs_list_fn = cmd_ports.host().fs_list()
+	local fs_read_fn = cmd_ports.host().fs_read()
+	local fs_exists_fn = cmd_ports.host().fs_exists()
+	local known_worktrees = cmd_ports.worktree().list_repo_worktrees(base_agent_cwd, fs_list_fn, fs_read_fn, fs_exists_fn)
+	if #known_worktrees > 0 then
+		worktree_index.replace_for_main(state.worktree_index, known_worktrees[1].main_root, known_worktrees)
+	else
+		known_worktrees = worktree_index.list_for_base(state.worktree_index, base_agent_cwd)
+	end
+
 	local jsonl_path, resolved_cwd, resolved_branch = cmd_ports.agent().resolve_jsonl_path(
 		base_agent_cwd,
 		cmd_ports.host().cached_home(),
 		link.session_id,
 		link.worktree_branch,
-		cmd_ports.host().fs_list()
+		fs_list_fn,
+		known_worktrees
 	)
 
 	-- 跨周期标题自愈（SM05: `Linked_Untitled -> Linked_Titled`）

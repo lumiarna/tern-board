@@ -71,6 +71,7 @@ export type AgentProbeRuntime = {
 	process_run: () -> any,
 	refresh_chrome: () -> (),
 	sync_agent_tab_colors: (cx: WindowCx?) -> (),
+	ensure_worktree_for_cwd: ((cwd: string?) -> boolean)?,
 	system: system_gateway.SystemGateway,
 }
 
@@ -130,6 +131,17 @@ function agent_probe.extract_session_id_from_file(session_file: string): string?
 	return nil
 end
 
+local function match_projects_for_pane_cwd(raw_cwd: string?): { status.MatchedAgentProject<state.ProjectState> }
+	local matches = status.match_projects_for_agent_cwd(raw_cwd, state.projects_by_pid, state.worktree_index)
+	if #matches == 0 then
+		local ensure = get_runtime().ensure_worktree_for_cwd
+		if ensure ~= nil and ensure(raw_cwd) then
+			matches = status.match_projects_for_agent_cwd(raw_cwd, state.projects_by_pid, state.worktree_index)
+		end
+	end
+	return matches
+end
+
 function agent_probe.find_linked_owner_project_for_pane(
 	pane: PaneInfo,
 	session_id: string,
@@ -139,7 +151,7 @@ function agent_probe.find_linked_owner_project_for_pane(
 	if not sid_key then
 		return nil, nil
 	end
-	local matches = status.match_projects_for_agent_cwd(pane.cwd, state.projects_by_pid)
+	local matches = match_projects_for_pane_cwd(pane.cwd)
 	for _, m in ipairs(matches) do
 		local excluded: { [string]: boolean }
 		local owners: { [string]: string }
@@ -440,7 +452,7 @@ function agent_probe.apply_inspect_panes_snapshot(
 						end
 					end
 				end
-				if #status.match_projects_for_agent_cwd(pane.cwd, state.projects_by_pid) == 0 then
+				if #match_projects_for_pane_cwd(pane.cwd) == 0 then
 					panes_reg:clear_pending_session_bind(p_id)
 					if panes_reg.pane_session_ids[p_id] ~= nil or panes_reg.linked_task_by_pane[p_id] ~= nil then
 						panes_reg:set_pane_session_id(p_id, nil)
@@ -541,7 +553,8 @@ function agent_probe.revalidate_linked_agent_panes(cx: WindowCx?)
 					local found, _ = status.resolve_task_lane_for_pane(
 						pane :: any,
 						state.projects_by_pid,
-						panes_reg.linked_task_by_pane
+						panes_reg.linked_task_by_pane,
+						state.worktree_index
 					)
 					if not found then
 						panes_reg:set_pane_linked_task(p_id, nil)
@@ -580,7 +593,7 @@ function agent_probe.probe_all_agent_pane_links(cx: WindowCx, force: boolean?)
 			and p.kind == "agent"
 			and not status.is_remote_pane(p :: any)
 			and status.is_omp_agent_pane(p :: any, get_runtime().panes.omp_agent_panes)
-			and #status.match_projects_for_agent_cwd(p.cwd, state.projects_by_pid) > 0
+			and #match_projects_for_pane_cwd(p.cwd) > 0
 		then
 			has_candidate = true
 			break
@@ -628,7 +641,7 @@ function agent_probe.probe_agent_pane_link(cx: WindowCx, pane_id: number, force:
 	if not can_start_probe(pane_probes[pane_id], now, force) then
 		return
 	end
-	if #status.match_projects_for_agent_cwd(pane.cwd, state.projects_by_pid) == 0 then
+	if #match_projects_for_pane_cwd(pane.cwd) == 0 then
 		panes_reg:clear_pending_session_bind(pane_id)
 		panes_reg:set_pane_session_id(pane_id, nil)
 		panes_reg:set_pane_linked_task(pane_id, nil)

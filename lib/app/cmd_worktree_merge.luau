@@ -9,6 +9,7 @@ local state = require("../domain/state")
 local status = require("../domain/status")
 local task_format = require("../domain/task_format")
 local text = require("../domain/text")
+local worktree_index = require("../domain/worktree_index")
 
 local cmd_worktree_merge = {}
 
@@ -25,6 +26,7 @@ export type WtMergeSequenceSpec = {
 	wt_bin: string?,
 	trigger_pane_id: number?,
 	trigger_session_id: string?,
+	branch_wt_paths: { [string]: string }?,
 	kv_get: ((string) -> any)?,
 	kv_set: ((string, any) -> ())?,
 }
@@ -177,8 +179,22 @@ local function settle_merge_failure(
 		tern_plan = p
 	end
 
-	local wt_path, has_wt_dir = cmd_ports.fs().resolve_worktree_dir_for_branch(spec.repo_cwd, branch_i, cmd_ports.fs().is_existing_dir)
-	local target_omp_cwd = if has_wt_dir then wt_path else spec.repo_cwd
+	local resolved_wt_path, has_wt_dir = cmd_ports.worktree().resolve_dir_for_branch(
+		spec.repo_cwd,
+		branch_i,
+		cmd_ports.host().fs_list(),
+		cmd_ports.host().fs_read(),
+		cmd_ports.host().fs_exists()
+	)
+	local wt_path: string? = if has_wt_dir and resolved_wt_path ~= nil then resolved_wt_path else nil
+	if wt_path == nil and spec.branch_wt_paths ~= nil then
+		local cached_wt = spec.branch_wt_paths[branch_i]
+		if cached_wt ~= nil and cmd_ports.fs().is_existing_dir(cached_wt) then
+			wt_path = cached_wt
+			has_wt_dir = true
+		end
+	end
+	local target_omp_cwd = if wt_path ~= nil then wt_path else spec.repo_cwd
 	local conflict_prompt = string.format(
 		"wt merge --branch %s failed (%s). Please resolve the rebase conflicts or pre-merge issues.",
 		branch_i,
@@ -224,7 +240,19 @@ local function settle_merge_success(
 	local branch_i = branches[idx]
 	local cur_body = resolve_current_card_body(spec)
 
-	local closed_branch = cmd_ports.host().close_card_session_panes(active_cx, cur_body, branch_i, spec.repo_cwd)
+	local merged_wt_path = if spec.branch_wt_paths ~= nil then spec.branch_wt_paths[branch_i] else nil
+	local closed_branch = cmd_ports.host().close_card_session_panes(
+		active_cx,
+		cur_body,
+		branch_i,
+		spec.repo_cwd,
+		nil,
+		merged_wt_path
+	)
+	if merged_wt_path ~= nil then
+		worktree_index.remove_path(state.worktree_index, merged_wt_path)
+	end
+	worktree_index.remove_by_branch(state.worktree_index, spec.repo_cwd, branch_i)
 	if spec.trigger_pane_id ~= nil and closed_branch[spec.trigger_pane_id] then
 		spec.trigger_pane_id = nil
 	end
@@ -300,6 +328,26 @@ local function start_branch_merge(
 		then table.concat(ckpt_link_lines, "\n")
 		else nil
 
+	-- 在 `wt merge` 删除 worktree 元数据之前，先快照目标分支的真实目录路径供合入后关闭残留窗格（含跨 Reload 续跑）。
+	local pre_wt_path, pre_has_wt = worktree.resolve_dir_for_branch(
+		spec.repo_cwd,
+		branch_i,
+		cmd_ports.host().fs_list(),
+		cmd_ports.host().fs_read(),
+		cmd_ports.host().fs_exists()
+	)
+	if not pre_has_wt or pre_wt_path == nil then
+		local idx_entry = worktree_index.find_by_branch(state.worktree_index, spec.repo_cwd, branch_i)
+		if idx_entry ~= nil then
+			pre_wt_path = idx_entry.path
+		end
+	end
+	if pre_wt_path ~= nil then
+		local path_map = spec.branch_wt_paths or {}
+		path_map[branch_i] = pre_wt_path
+		spec.branch_wt_paths = path_map
+	end
+
 	local spawned_pid: number? = nil
 	worktree.merge_worktree_for_card(
 		branch_i,
@@ -330,6 +378,7 @@ local function start_branch_merge(
 					trigger_session_id = spec.trigger_session_id,
 					session_ids = persisted_sids,
 					body_snapshot = persisted_body_snapshot,
+					branch_wt_paths = spec.branch_wt_paths,
 				}, kv_get, kv_set)
 			end,
 			on_progress = function(prog: string, _prog_cx: WindowCx?)
@@ -412,6 +461,7 @@ local function build_merge_spec_from_pending(
 		wt_bin = nil,
 		trigger_pane_id = rec.trigger_pane_id,
 		trigger_session_id = rec.trigger_session_id,
+		branch_wt_paths = rec.branch_wt_paths,
 		kv_get = kv_get,
 		kv_set = kv_set,
 	}

@@ -109,8 +109,15 @@ export type SyncHostPorts = {
 		cwd: string,
 		home: string,
 		requests: { cmd_ports.ResolveJsonlRequest },
-		fs_list: (string) -> { string }
+		fs_list: (string) -> { string },
+		known_worktrees: { any }?
 	) -> { cmd_ports.ResolvedJsonlResult },
+	list_repo_worktrees: ((
+		repo_root: string?,
+		fs_list: (string) -> { string },
+		fs_read: (string, number?) -> string,
+		fs_exists: ((string) -> boolean)?
+	) -> { any })?,
 	read_first_line_titles_batch: (
 		paths_list: { string },
 		proc_run: cmd_ports.ProcessRunFn?,
@@ -532,6 +539,13 @@ function sync_host.heal_untitled_links_for_project(proj: state.ProjectState)
 		return
 	end
 	local p = get_ports()
+	local known_wts: { any }? = nil
+	if p.list_repo_worktrees ~= nil then
+		local ok_w, list = pcall(p.list_repo_worktrees, proj.cfg.agent_cwd, p.fs_list, p.fs_read, p.file_exists)
+		if ok_w and type(list) == "table" then
+			known_wts = list
+		end
+	end
 	source_sync.heal_untitled_links_for_project(proj, {
 		home = p.home(),
 		fs_list = p.fs_list,
@@ -540,6 +554,7 @@ function sync_host.heal_untitled_links_for_project(proj: state.ProjectState)
 		json_decode = p.json_decode,
 		now_ms = p.now_ms,
 		resolve_jsonl_paths_batch = p.resolve_jsonl_paths_batch :: any,
+		known_worktrees = known_wts,
 		read_first_line_titles_batch = p.read_first_line_titles_batch :: any,
 		apply_updates = function(updates)
 			local batch: { source_sync.BatchCardMutation } = {}

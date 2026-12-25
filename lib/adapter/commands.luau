@@ -418,7 +418,8 @@ local function make_agent_pane_task_available(require_undone: boolean): (cx: Win
 			state.projects_by_pid,
 			host.panes.omp_agent_panes,
 			host.panes.linked_task_by_pane,
-			require_undone
+			require_undone,
+			state.worktree_index
 		)
 	end
 end

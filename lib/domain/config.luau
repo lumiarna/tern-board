@@ -4,6 +4,7 @@
 local const = require("./const")
 local path_util = require("./path_util")
 local text = require("./text")
+local worktree_index = require("./worktree_index")
 
 local config = {}
 
@@ -740,12 +741,12 @@ local NO_AGENT_MATCH: AgentBoardMatch = {
 	match_rank = nil,
 }
 
-function config.match_agent_cwd_to_board(cfg: BoardConfig, raw_cwd: string?): AgentBoardMatch
-	if type(raw_cwd) ~= "string" or text.trim(raw_cwd) == "" then
-		return NO_AGENT_MATCH
-	end
-	local norm_cwd = path_util.normalize(text.trim(raw_cwd))
-	if norm_cwd == "" or norm_cwd == "." or path_util.is_root(norm_cwd) then
+-- 零排序、零重复 normalize 的内部匹配核心（供 `status.match_projects_for_agent_cwd` 跨项目复用同一 `PreparedCwd`）。
+function config.match_agent_cwd_to_board_prepared(
+	cfg: BoardConfig,
+	prepared: worktree_index.PreparedCwd?
+): AgentBoardMatch
+	if prepared == nil then
 		return NO_AGENT_MATCH
 	end
 
@@ -767,27 +768,45 @@ function config.match_agent_cwd_to_board(cfg: BoardConfig, raw_cwd: string?): Ag
 		end
 	end
 
-	local ok_root, br_root = path_util.match_base_or_worktree_dir(norm_cwd, cfg.root)
+	local ok_root, br_root = worktree_index.match_prepared_base(prepared, cfg.root)
 	if ok_root then
 		record_match(cfg.root, br_root, 1)
 	end
 
-	local ok_agent, br_agent = path_util.match_base_or_worktree_dir(norm_cwd, cfg.agent_cwd)
-	if ok_agent then
-		record_match(cfg.agent_cwd, br_agent, 2)
+	if cfg.agent_cwd ~= nil and cfg.agent_cwd ~= cfg.root then
+		local ok_agent, br_agent = worktree_index.match_prepared_base(prepared, cfg.agent_cwd)
+		if ok_agent then
+			record_match(cfg.agent_cwd, br_agent, 2)
+		end
+	elseif ok_root then
+		record_match(cfg.agent_cwd, br_root, 2)
 	end
 
-	local ts_map = cfg.tag_sessions or {}
-	local labels = cfg.tag_labels or {}
-	local matched_tag_keys: { string } = {}
-	for _, cfg_key in ipairs(sorted_map_keys(ts_map)) do
-		local target = ts_map[cfg_key]
-		if type(target) == "table" and type(target.cwd) == "string" then
-			local ok_ts, br_ts = path_util.match_base_or_worktree_dir(norm_cwd, target.cwd)
-			if ok_ts then
-				record_match(target.cwd, br_ts, 3)
-				table.insert(matched_tag_keys, cfg_key)
+	local ts_map = cfg.tag_sessions
+	local matched_tag_count = 0
+	local sole_tag_key: string? = nil
+	if ts_map ~= nil and next(ts_map) ~= nil then
+		local best_ts_key: string? = nil
+		local best_ts_cwd: string? = nil
+		local best_ts_branch: string? = nil
+		for cfg_key, target in pairs(ts_map) do
+			if type(target) == "table" and type(target.cwd) == "string" then
+				local ok_ts, br_ts = worktree_index.match_prepared_base(prepared, target.cwd)
+				if ok_ts then
+					matched_tag_count += 1
+					if matched_tag_count == 1 then
+						sole_tag_key = cfg_key
+					end
+					if best_ts_key == nil or cfg_key < best_ts_key then
+						best_ts_key = cfg_key
+						best_ts_cwd = target.cwd
+						best_ts_branch = br_ts
+					end
+				end
 			end
+		end
+		if best_ts_cwd ~= nil then
+			record_match(best_ts_cwd, best_ts_branch, 3)
 		end
 	end
 
@@ -796,11 +815,10 @@ function config.match_agent_cwd_to_board(cfg: BoardConfig, raw_cwd: string?): Ag
 	end
 
 	local auto_tag: string? = nil
-	if #matched_tag_keys == 1 then
-		local sole_key = matched_tag_keys[1]
-		if sole_key:find("*", 1, true) == nil then
-			auto_tag = text.clean_tag_name(labels[sole_key] or sole_key)
-		end
+	if matched_tag_count == 1 and sole_tag_key ~= nil and sole_tag_key:find("*", 1, true) == nil then
+		local labels = cfg.tag_labels
+		local raw_label = if labels ~= nil then labels[sole_tag_key] else nil
+		auto_tag = text.clean_tag_name(raw_label or sole_tag_key)
 	end
 
 	return {
@@ -810,6 +828,18 @@ function config.match_agent_cwd_to_board(cfg: BoardConfig, raw_cwd: string?): Ag
 		auto_tag = auto_tag,
 		match_rank = match_rank,
 	}
+end
+
+function config.match_agent_cwd_to_board(
+	cfg: BoardConfig,
+	raw_cwd: string?,
+	wt_index: worktree_index.WorktreeIndex?
+): AgentBoardMatch
+	local prepared = worktree_index.prepare_cwd(wt_index, raw_cwd)
+	if prepared == nil then
+		return NO_AGENT_MATCH
+	end
+	return config.match_agent_cwd_to_board_prepared(cfg, prepared)
 end
 
 local function build_local_host_predicate(hosts: { HostLike }?): (TernSessionLike) -> boolean

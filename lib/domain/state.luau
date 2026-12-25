@@ -5,6 +5,7 @@ local config = require("./config")
 local id_allocator = require("./id_allocator")
 local path_util = require("./path_util")
 local task_format = require("./task_format")
+local worktree_index = require("./worktree_index")
 
 local state = {}
 
@@ -50,6 +51,7 @@ export type ProjectState = {
 
 state.projects_by_pid = {} :: { [string]: ProjectState }
 state.projects_by_root = {} :: { [string]: ProjectState }
+state.worktree_index = worktree_index.new()
 
 local active_timer_op: ActiveTimerOp? = nil
 

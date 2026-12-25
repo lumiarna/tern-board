@@ -217,14 +217,56 @@ local function create_walk_state(
 	return walk
 end
 
+-- 判断递归探测到的子目录是否为嵌套 Git linked worktree（`.git` 文件 `gitdir:` 且目标目录同时含 `commondir` 与 `gitdir`）。
+-- 绝不跳过普通多仓库子目录（`.git` 为目录）或 git submodule（不含 `commondir`/`gitdir`）。
+local function is_nested_git_worktree(
+	dir_path: string,
+	entries: { string },
+	fs_exists_fn: (string) -> boolean,
+	read_file_fn: (path: string, max_bytes: number?) -> (string?, string?)
+): boolean
+	local has_dot_git = false
+	for _, name in ipairs(entries) do
+		if name == ".git" then
+			has_dot_git = true
+			break
+		end
+	end
+	if not has_dot_git then
+		return false
+	end
+	local content = read_file_fn(path_util.join(dir_path, ".git"), 512)
+	if type(content) ~= "string" or content == "" then
+		return false
+	end
+	local nl = content:find("\n", 1, true)
+	local line = (if nl ~= nil then content:sub(1, nl - 1) else content):gsub("\r$", "")
+	local raw_target = line:match("^%s*gitdir:%s*(.-)%s*$")
+	if not raw_target or raw_target == "" then
+		return false
+	end
+	local wt_gitdir = path_util.resolve_relative(dir_path, raw_target)
+	local ok_c, has_common = pcall(fs_exists_fn, path_util.join(wt_gitdir, "commondir"))
+	if not (ok_c and has_common == true) then
+		return false
+	end
+	local ok_g, has_gitdir = pcall(fs_exists_fn, path_util.join(wt_gitdir, "gitdir"))
+	return ok_g and has_gitdir == true
+end
+
 local function enqueue_directory_item(
 	walk: WalkState,
 	item: DirQueueItem,
 	fs_list_fn: (string) -> { string },
+	fs_exists_fn: (string) -> boolean,
+	read_file_fn: (path: string, max_bytes: number?) -> (string?, string?),
 	warn_fn: ((string) -> ())?
 )
 	local ok_list, entries_or_err = pcall(fs_list_fn, item.path)
 	if ok_list and type(entries_or_err) == "table" then
+		if item.is_probe and is_nested_git_worktree(item.path, entries_or_err, fs_exists_fn, read_file_fn) then
+			return
+		end
 		walk.dir_count += 1
 		for _, name in ipairs(entries_or_err) do
 			if not const.SKIP_DIRS[name] and name:sub(1, 1) ~= "." then
@@ -516,7 +558,7 @@ function scanner.run(
 					did_work_in_slice = true
 					local dir_item = table.remove(walk.dir_queue, 1) :: DirQueueItem
 					state.update_timer_op_detail("dir:" .. path_util.basename(dir_item.path))
-					enqueue_directory_item(walk, dir_item, fs_list_fn, warn_fn)
+					enqueue_directory_item(walk, dir_item, fs_list_fn, fs_exists_fn, read_file_fn, warn_fn)
 				elseif #walk.file_queue > 0 then
 					did_work_in_slice = true
 					local file_path = table.remove(walk.file_queue, 1) :: string

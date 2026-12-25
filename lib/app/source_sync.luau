@@ -50,8 +50,10 @@ export type HealUntitledLinksOpts = {
 		cwd: string,
 		home: string,
 		requests: { { session_id: string, worktree_branch: string? } },
-		fs_list: (string) -> { string }
+		fs_list: (string) -> { string },
+		known_worktrees: { any }?
 	) -> { { path: string?, cwd: string?, worktree_branch: string? } },
+	known_worktrees: { any }?,
 	read_first_line_titles_batch: (
 		paths: { string },
 		process_run: any?,
@@ -2022,7 +2024,13 @@ function source_sync.heal_untitled_links_for_project(proj: state.ProjectState, o
 		return
 	end
 
-	local resolved = opts.resolve_jsonl_paths_batch(proj.cfg.agent_cwd, opts.home, requests, opts.fs_list)
+	local resolved = opts.resolve_jsonl_paths_batch(
+		proj.cfg.agent_cwd,
+		opts.home,
+		requests,
+		opts.fs_list,
+		opts.known_worktrees
+	)
 
 	type ResolvedHealTarget = {
 		id_key: string,

@@ -6,6 +6,7 @@ local config = require("../domain/config")
 local state = require("../domain/state")
 local system_gateway = require("../domain/system_gateway")
 local task_format = require("../domain/task_format")
+local worktree_index = require("../domain/worktree_index")
 
 local cmd_ports = {}
 
@@ -142,6 +143,7 @@ export type PendingWtMergeRecord = {
 	trigger_session_id: string?,
 	session_ids: { string }?,
 	body_snapshot: string?,
+	branch_wt_paths: { [string]: string }?,
 }
 
 export type SystemGateway = system_gateway.SystemGateway
@@ -241,11 +243,6 @@ export type FsPort = {
 	has_config_in_cwd: (cwd: string, fs_exists: ((string) -> boolean)?) -> boolean,
 	find_project_in_cwd: (cwd: string, fs_exists: ((string) -> boolean)?) -> string?,
 	is_existing_dir: (path: string) -> boolean,
-	resolve_worktree_dir_for_branch: (
-		base_dir: string,
-		branch: string,
-		is_dir_fn: ((string) -> boolean)?
-	) -> (string, boolean),
 }
 
 export type AgentPort = {
@@ -261,14 +258,16 @@ export type AgentPort = {
 		json_decode: (string) -> any,
 		initial_cx: any,
 		on_done: (sessions: { OmpSessionInfo }, cx: any) -> (),
-		yield_timer: ((ms: number, fn: (cx: any?) -> ()) -> ())?
+		yield_timer: ((ms: number, fn: (cx: any?) -> ()) -> ())?,
+		known_worktrees: { worktree_index.WorktreeEntry }?
 	) -> (),
 	resolve_jsonl_path: (
 		cwd: string,
 		home: string,
 		session_id: string,
 		worktree_branch: string?,
-		fs_list: (string) -> { string }
+		fs_list: (string) -> { string },
+		known_worktrees: { worktree_index.WorktreeEntry }?
 	) -> (string?, string, string?),
 	find_jsonl_in_cwd: (
 		cwd: string,
@@ -287,7 +286,8 @@ export type AgentPort = {
 		cwd: string,
 		home: string,
 		requests: { ResolveJsonlRequest },
-		fs_list: (string) -> { string }
+		fs_list: (string) -> { string },
+		known_worktrees: { worktree_index.WorktreeEntry }?
 	) -> { ResolvedJsonlResult },
 	read_first_line_titles_batch: (
 		paths_list: { string },
@@ -298,7 +298,6 @@ export type AgentPort = {
 		on_done: (titles_by_path: { [string]: string }, cx: any) -> (),
 		yield_timer: ((ms: number, fn: (cx: any?) -> ()) -> ())?
 	) -> (),
-	infer_worktree_branch_from_path: (jsonl_path: string, home: string?) -> string?,
 	candidate_session_dirs_for_cwd: (cwd: string, home: string?) -> { string },
 	parse_unpacked_session_path: (stdout: string) -> string?,
 	extract_session_id_from_file: (session_file: string) -> string?,
@@ -325,6 +324,24 @@ export type WorktreePort = {
 	is_branch_already_exists: (res: WtProcessResult) -> boolean,
 	is_path_inside_worktree: (target_path: string?, worktree_path: string?) -> boolean,
 	is_main_worktree: (wt_path: string?, base_cwd: string?, fs_exists: ((string) -> boolean)?) -> boolean,
+	list_repo_worktrees: (
+		repo_root: string?,
+		fs_list: (string) -> { string },
+		fs_read: (string, number?) -> string,
+		fs_exists: ((string) -> boolean)?
+	) -> { worktree_index.WorktreeEntry },
+	inspect_cwd: (
+		cwd: string?,
+		fs_exists: (string) -> boolean,
+		fs_read: (string, number?) -> string
+	) -> worktree_index.WorktreeEntry?,
+	resolve_dir_for_branch: (
+		repo_root: string?,
+		branch: string?,
+		fs_list: (string) -> { string },
+		fs_read: (string, number?) -> string,
+		fs_exists: ((string) -> boolean)?
+	) -> (string?, boolean),
 	merge_worktree_for_card: (
 		branch: string,
 		deps: MergeCardWorktreeDeps<WindowCx>,
@@ -438,7 +455,8 @@ export type HostPort = {
 		body: string,
 		branch_filter: string?,
 		repo_cwd: string?,
-		extra_pane_id: number?
+		extra_pane_id: number?,
+		worktree_path: string?
 	) -> { [number]: boolean },
 	prepare_card_snapshot_for_agent_silent: (
 		cx: WindowCx,

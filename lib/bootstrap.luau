@@ -10,13 +10,17 @@ local draft = require("./app/draft")
 local id_allocator = require("./domain/id_allocator")
 local omp = require("./infra/agent/omp")
 local board_bridge = require("./adapter/board_bridge")
+local path_util = require("./domain/path_util")
 local paths = require("./infra/fs/paths")
 local scanner = require("./app/scanner")
 local source_sync = require("./app/source_sync")
+local state = require("./domain/state")
 local store = require("./infra/fs/store")
 local sync_client = require("./adapter/sync_client")
 local system = require("./infra/platform/system")
+local text = require("./domain/text")
 local worktree = require("./infra/worktree/worktree")
+local worktree_index = require("./domain/worktree_index")
 
 local bootstrap = {}
 
@@ -98,7 +102,6 @@ local function make_cmd_ports(sys: system.SystemGateway): cmd_ports.CmdPorts
 			has_config_in_cwd = paths.has_config_in_cwd,
 			find_project_in_cwd = paths.find_project_in_cwd,
 			is_existing_dir = paths.is_existing_dir,
-			resolve_worktree_dir_for_branch = paths.resolve_worktree_dir_for_branch,
 		},
 		agent = {
 			format_session_pick_detail = omp.format_session_pick_detail,
@@ -108,7 +111,6 @@ local function make_cmd_ports(sys: system.SystemGateway): cmd_ports.CmdPorts
 			read_first_line_title = omp.read_first_line_title,
 			resolve_jsonl_paths_batch = omp.resolve_jsonl_paths_batch,
 			read_first_line_titles_batch = omp.read_first_line_titles_batch,
-			infer_worktree_branch_from_path = omp.infer_worktree_branch_from_path,
 			candidate_session_dirs_for_cwd = omp.candidate_session_dirs_for_cwd,
 			parse_unpacked_session_path = omp.parse_unpacked_session_path,
 			extract_session_id_from_file = agent_probe.extract_session_id_from_file,
@@ -129,6 +131,9 @@ local function make_cmd_ports(sys: system.SystemGateway): cmd_ports.CmdPorts
 			is_branch_already_exists = worktree.is_branch_already_exists,
 			is_path_inside_worktree = worktree.is_path_inside_worktree,
 			is_main_worktree = worktree.is_main_worktree,
+			list_repo_worktrees = worktree.list_repo_worktrees,
+			inspect_cwd = worktree.inspect_cwd,
+			resolve_dir_for_branch = worktree.resolve_dir_for_branch,
 			merge_worktree_for_card = worktree.merge_worktree_for_card,
 			parse_wt_merge_result = worktree.parse_wt_merge_result,
 			load_pending_merges = worktree.load_pending_merges,
@@ -233,6 +238,7 @@ function bootstrap.install_runtime_ports()
 		build_omp_start_command = omp.build_omp_start_command,
 		kv_get = store.kv_get,
 	})
+	local probe_wt_miss_until: { [string]: number } = {}
 	agent_probe.set_runtime({
 		cached_home = function(): string
 			return command_env.cached_home
@@ -252,6 +258,29 @@ function bootstrap.install_runtime_ports()
 		process_run = command_env.process_run,
 		refresh_chrome = command_env.refresh_chrome,
 		sync_agent_tab_colors = command_env.sync_agent_tab_colors,
+		ensure_worktree_for_cwd = function(raw_cwd: string?): boolean
+			if type(raw_cwd) ~= "string" or raw_cwd == "" then
+				return false
+			end
+			local norm = path_util.normalize(text.trim(raw_cwd))
+			if norm == "" or norm == "." or path_util.is_root(norm) then
+				return false
+			end
+			local key = path_util.canonical_compare_key(path_util.strip_macos_private_prefix(norm))
+			local now = command_env.now_ms()
+			local miss_until = probe_wt_miss_until[key]
+			if miss_until ~= nil and now < miss_until then
+				return false
+			end
+			local entry = worktree.inspect_cwd(norm, command_env.fs_exists(), command_env.fs_read())
+			if entry ~= nil then
+				probe_wt_miss_until[key] = nil
+				worktree_index.upsert(state.worktree_index, entry)
+				return true
+			end
+			probe_wt_miss_until[key] = now + 5000
+			return false
+		end,
 		system = sys,
 	})
 	cmd_ports.set(make_cmd_ports(sys))

@@ -1,5 +1,5 @@
 --!strict
--- Layer 1: 泳道、复选框、13 项标准 Emoji 内联属性符号、Worktree 路径常量与运行时预算。
+-- Layer 1: 泳道、复选框、13 项标准 Emoji 内联属性符号与运行时预算。
 
 local const = {}
 
@@ -27,10 +27,6 @@ const.BOARD_AGENT_POLL_MS = 400
 const.BOARD_POLL_MS = 1200
 const.BOARD_AI_TIMEOUT_MS = 90000
 const.START_SESSION_BUSY_TIMEOUT_MS = 10000
-
--- Worktree 路径约定（统一给 paths / config / omp / worktree / commands 复用）
-const.WORKTREE_PATH_INFIX = "/.worktrunk/worktrees/"
-const.WORKTREE_ENCODED_INFIX = "-.worktrunk-worktrees-"
 
 -- 5 条看板泳道及其复选框映射
 const.VALID_LANES = {
@@ -197,7 +193,6 @@ const.SKIP_DIRS = {
 	["node_modules"] = true,
 	[".trash"] = true,
 	[".DS_Store"] = true,
-	[".worktrunk"] = true,
 }
 
 const.NON_DIR_EXTS = {

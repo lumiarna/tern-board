@@ -32,16 +32,16 @@ flowchart TB
 
 | COLA 层次 | 物理目录 | 归属模块 | 依赖红线（静态门禁强制） | 端口与解耦方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| Domain | `lib/domain/` | `const`、`text`、`path_util`、`system_gateway`、`task_*`（含 `task_recurrence`）、`board_model`、`board_ai`、`id_allocator`、`state`、`status`、`config`、`config_form`、`reconcile_duplicates` | 仅依赖同层 `domain`，零全局 `tern` 与零宿主 `WindowCx`/`PaneInfo`/UI 协议耦合 | 纯领域模型、跨平台路径代数与状态机；经 `IdAllocatorStoragePort` 与 `SystemGateway` 依赖倒置 |
+| Domain | `lib/domain/` | `const`、`text`、`path_util`、`worktree_index`、`system_gateway`、`task_*`（含 `task_recurrence`）、`board_model`、`board_ai`、`id_allocator`、`state`、`status`、`config`、`config_form`、`reconcile_duplicates` | 仅依赖同层 `domain`，零全局 `tern` 与零宿主 `WindowCx`/`PaneInfo`/UI 协议耦合 | 纯领域模型、跨平台路径代数、纯内存 Worktree 拓扑索引与状态机；经 `IdAllocatorStoragePort` 与 `SystemGateway` 依赖倒置 |
 | App | `lib/app/` | `draft`、`cmd_ports`、`source_sync`、`source_clean_done`、`source_conflicts`、`scanner`、`cmd_session`、`cmd_worktree_*`、`cmd_auto_start` | 仅依赖 `domain` 与同层 `app`（经端口注入外部能力），零全局 `tern` | 经 `DraftHostPort`/`AgentSessionPort`、`SourceSyncRuntime`/`ScannerRuntime` 与 `cmd_ports`（`FsPort`/`AgentPort`/`WorktreePort`/`HostPort`/`SystemGateway`）解耦 |
-| Infrastructure | `lib/infra/` | `fs/`（`store`、`paths`）；`agent/`（`omp`、`agent_probe`）；`worktree/`（`worktree`）；`host/`（`command_env`、`pane_registry`）；`platform/`（`system_posix`、`system_windows`、`system`） | 仅依赖 `domain` 或同子域 `infra`；五个子域互不依赖 | 五子域正交实现；OS 平台差异统一收敛在 `platform/`，与 Tern 宿主 `host/` 解耦 |
+| Infrastructure | `lib/infra/` | `fs/`（`store`、`paths`）；`agent/`（`omp`、`agent_probe`）；`worktree/`（`git_worktree`、`worktree`）；`host/`（`command_env`、`pane_registry`）；`platform/`（`system_posix`、`system_windows`、`system`） | 仅依赖 `domain` 或同子域 `infra`；五个子域互不依赖 | 五子域正交实现；OS 平台差异统一收敛在 `platform/`，与 Tern 宿主 `host/` 解耦 |
 | Adapter | `lib/adapter/` | `sync_host`、`sync_client`、`commands`、`orchestrator`、`board_cards`、`board_config_view`、`board_view`、`board_bridge`、`board_host*` | 仅依赖 `domain`、`app` 与同层 `adapter`，不直接依赖 `infra` 实现，不承载领域规则 | 纯路径走 `path_util`，外部与 OS 能力经 `cmd_ports`（Window 侧）与 `HostInfraPorts`/`SyncHostPorts`（Host 侧）注入 |
 | Bootstrap | 根入口 + `lib/bootstrap.luau` | [window.luau](window.luau)、[host.luau](host.luau)、[lib/bootstrap.luau](lib/bootstrap.luau) | 根入口单文件 ≤ 120 行，负责分片加载与组合装配；任何内层模块严禁反向依赖 Bootstrap | `window.luau` 经 `lib/bootstrap.luau`、`host.luau` 经 `board_host`/`sync_host.set_ports` 统一装配五子域 `infra` 与内层端口 |
 
 当前静态门禁由 [tests/architecture_invariants_test.luau](tests/architecture_invariants_test.luau) 并行执行两道零容忍防线：
 
 - **拓扑、物理目录与入口门禁**：递归扫描 `lib/**/*.luau`，校验物理子目录与 `COLA_TARGET_LAYERS` 一一对应、无重名模块、相对 `require` 全部可解析、全局 require 图无环、`MODULE_LAYERS`（Layer 1–5 单向依赖）、分片加载拓扑顺序一致、全量 `--!strict`，以及 Window VM 不加载 Host 专属模块。
-- **COLA 零容忍依赖门禁**：按 `COLA_TARGET_LAYERS` 直接校验所有跨层依赖边（零白名单、零例外）；对全部 `domain`/`app` 模块及 `EXTRA_ZERO_HOST_MODULES`（`omp`、`pane_registry`、`system_posix`、`system_windows`、`board_cards`、`board_view`、`board_config_view`，权威清单见门禁源码）无条件强制零全局 `tern` 引用（禁止 `tern.*`、`= tern` 与 `_G.tern` 绕过），并对全部 `domain` 模块强制零宿主类型与 UI 协议引用（`WindowCx`/`PaneInfo`/`omp.session`/`paste_to_pane`/`is_pane_ready`）。
+- **COLA 零容忍依赖门禁**：按 `COLA_TARGET_LAYERS` 直接校验所有跨层依赖边（零白名单、零例外）；对全部 `domain`/`app` 模块及 `EXTRA_ZERO_HOST_MODULES`（`omp`、`git_worktree`、`pane_registry`、`system_posix`、`system_windows`、`board_cards`、`board_view`、`board_config_view`，权威清单见门禁源码）无条件强制零全局 `tern` 引用（禁止 `tern.*`、`= tern` 与 `_G.tern` 绕过），并对全部 `domain` 模块强制零宿主类型与 UI 协议引用（`WindowCx`/`PaneInfo`/`omp.session`/`paste_to_pane`/`is_pane_ready`）。
 
 ## 端口与适配器契约
 
@@ -50,9 +50,9 @@ flowchart TB
 | 端口类型 | 核心原语 | 实现目录 | 实现模块 | 显式负向边界 |
 | :--- | :--- | :--- | :--- | :--- |
 | `SystemGateway` | `home_dir`、`temp_dir`、`path_env`、`resolve_executable`、`wrap_exec_argv`、`build_exec_env`、`quote_shell_arg`、`refresh_login_path`、`check_process_alive`、`read_file_heads` | `lib/infra/platform/` | `system_posix`、`system_windows`、`system` | `system_posix`/`system_windows` 零全局 `tern` 依赖；不感知任务模型、Tern Pane 或特定工具业务规则 |
-| `FsPort` / `IdAllocatorStoragePort` | `read_text`、`write_text`、`kv_get`/`kv_set`/`kv_upsert_bounded`、`resolve_worktree_dir_for_branch`、全局 `next-id` 持久化 | `lib/infra/fs/` | `store`、`paths` | 不承载 CAS 冲突决策或重复 ID 仲裁 |
-| `AgentPort` / `AgentSessionPort` | `build_omp_start_command`、`build_omp_resume_command`、`list_sessions`、`resolve_jsonl_paths_batch`、`read_first_line_titles_batch`、`probe_*` | `lib/infra/agent/` | `omp`、`agent_probe` | `omp` 零全局 `tern` 依赖；文件头读取先走 64 KiB 有界 `fs_read` 快路径，超大 `.jsonl` 经 `SystemGateway.read_file_heads` 跨平台异步流式读头，绝不无界读取整文件；窗格探针隔离在 `agent_probe` |
-| `WorktreePort` | `validate_branch_input`、`build_wt_create_argv`、`exec_wt_streaming`、`merge_worktree_for_card`、`save_pending_merge` | `lib/infra/worktree/` | `worktree` | 不承载通用 OS `PATH`/可执行文件解析，不修改卡片泳道、正文 `🌿` 或关闭窗格 |
+| `FsPort` / `IdAllocatorStoragePort` | `read_text`、`write_text`、`kv_get`/`kv_set`/`kv_upsert_bounded`、全局 `next-id` 持久化 | `lib/infra/fs/` | `store`、`paths` | 不承载 CAS 冲突决策、重复 ID 仲裁或 Worktree 目录探测 |
+| `AgentPort` / `AgentSessionPort` | `build_omp_start_command`、`build_omp_resume_command`、`list_sessions`、`resolve_jsonl_paths_batch`、`read_first_line_titles_batch`、`probe_*` | `lib/infra/agent/` | `omp`、`agent_probe` | `omp` 零全局 `tern` 依赖；不硬编码 Worktree 目录模板；文件头读取先走 64 KiB 有界 `fs_read` 快路径，超大 `.jsonl` 经 `SystemGateway.read_file_heads` 跨平台异步流式读头，绝不无界读取整文件；窗格探针隔离在 `agent_probe` |
+| `WorktreePort` | `list_repo_worktrees`、`inspect_cwd`、`resolve_dir_for_branch`、`validate_branch_input`、`build_wt_create_argv`、`exec_wt_streaming`、`merge_worktree_for_card`、`save_pending_merge` | `lib/infra/worktree/` | `git_worktree`、`worktree` | `git_worktree` 零全局 `tern` 依赖，通过 Git 原生 `.git` / `.git/worktrees/*` 元数据做零进程拓扑发现；不承载通用 OS `PATH`/可执行文件解析，不修改卡片泳道、正文 `🌿` 或关闭窗格 |
 | `HostPort` / `DraftHostPort` | `find_pane_info`、`focus_existing_pane_across_sessions`、`close_card_session_panes`、`process_run`、`timer`、`fs_*`、`kv_ops` | `lib/infra/host/` | `command_env`、`pane_registry` | 不解析 `.jsonl` 会话文件、不组装 `omp`/`wt` 命令 |
 
 端口扩展遵守两条演进约束：

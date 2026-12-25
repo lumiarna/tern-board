@@ -6,6 +6,7 @@ local cmd_session = require("./cmd_session")
 local const = require("../domain/const")
 local source_sync = require("./source_sync")
 local state = require("../domain/state")
+local worktree_index = require("../domain/worktree_index")
 
 local cmd_worktree_create = {}
 
@@ -431,7 +432,15 @@ local function apply_worktree_for_agent_pane_trigger(
 	if sid and sid ~= "" then
 		src_jsonl = cmd_ports.agent().find_jsonl_in_cwd(orig_cwd, cmd_ports.host().cached_home(), sid, fs_list_fn)
 		if not src_jsonl then
-			local resolved_p = cmd_ports.agent().resolve_jsonl_path(prep.agent_cwd, cmd_ports.host().cached_home(), sid, nil, fs_list_fn)
+			local known_wts = worktree_index.list_for_base(state.worktree_index, prep.agent_cwd)
+			local resolved_p = cmd_ports.agent().resolve_jsonl_path(
+				prep.agent_cwd,
+				cmd_ports.host().cached_home(),
+				sid,
+				nil,
+				fs_list_fn,
+				known_wts
+			)
 			src_jsonl = resolved_p
 		end
 	end
@@ -456,6 +465,7 @@ local function handle_resolved_worktree(
 	prep: cmd_ports.PreparedCardSession,
 	branch: string,
 	wt_path: string,
+	wt_branch: string?,
 	env: { [string]: string }?,
 	done_cx: WindowCx?
 )
@@ -472,6 +482,21 @@ local function handle_resolved_worktree(
 		end
 		return
 	end
+
+	-- 立即将新建/切换的 Worktree 写入内存拓扑索引（优先读取 Git 元数据获得权威 main_root 与分支名）。
+	local inspected = cmd_ports.worktree().inspect_cwd(
+		wt_path,
+		cmd_ports.host().fs_exists(),
+		cmd_ports.host().fs_read()
+	)
+	worktree_index.upsert(
+		state.worktree_index,
+		inspected or {
+			path = wt_path,
+			main_root = prep.agent_cwd,
+			branch = wt_branch or branch,
+		}
+	)
 
 	state.set_wt_state(prep.proj, "Wt_Active", nil)
 	cmd_ports.host().refresh_chrome()
@@ -520,7 +545,7 @@ local function exec_wt_create_or_switch(
 				end
 				return
 			end
-			local wt_path, _, parse_err = cmd_ports.worktree().parse_wt_create_result(res, cmd_ports.host().json_decode())
+			local wt_path, wt_branch, parse_err = cmd_ports.worktree().parse_wt_create_result(res, cmd_ports.host().json_decode())
 			if not wt_path then
 				if allow_reuse_fallback and cmd_ports.worktree().is_branch_already_exists(res) then
 					-- 回退执行 `wt switch <branch>` 复用已有分支，期间持续保持 `Wt_Creating` 锁
@@ -542,7 +567,7 @@ local function exec_wt_create_or_switch(
 				end
 				return
 			end
-			handle_resolved_worktree(prep, branch, wt_path, env, done_cx)
+			handle_resolved_worktree(prep, branch, wt_path, wt_branch, env, done_cx)
 		end
 	)
 end

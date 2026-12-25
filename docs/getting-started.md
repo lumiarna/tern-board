@@ -16,23 +16,8 @@
 | **Agent 联动模式** | 额外安装 **`omp` CLI** | 从卡片一键启动/关联 Agent 会话、实时状态高亮（等待输入 / 工作中 / 空闲 / 待验收）、看板「AI 排优先级」、`⚡` 自动派发、`🤖` 模型覆盖 |
 | **Worktree 闭环模式** | 额外安装 **`wt`（Worktrunk CLI）** | 一键创建独立 Git Worktree 分支并迁移会话上下文、完成任务时自动串行 `wt merge` 合并清理分支 |
 
-> **平台说明**：支持 **macOS / Linux / Windows** 桌面端 Tern；iOS 暂不支持。
-
-### 重要前置：Worktrunk 目录约定（仅使用 Worktree 时需要）
-
-`tern-board` 在进行分支归属识别与 `omp` 会话目录自动发现时，约定 Worktree 位于仓库内部的：
-
-```text
-<repo>/.worktrunk/worktrees/<branch>
-```
-
-如果你使用 `wt`（Worktrunk），请在 Worktrunk 用户配置或项目配置中将 `worktree-path` 指向该路径模板（支持 `sanitize` 规范化分支名，如 `feat/login` → `feat-login`）：
-
-```toml
-worktree-path = ".worktrunk/worktrees/{{ branch | sanitize }}"
-```
-
-同时建议将 `.worktrunk/` 加入全局或仓库的 `.gitignore`（`tern-board` 扫描器默认自动跳过 `.worktrunk` 目录）。
+> **平台说明**：支持 **macOS / Linux / Windows** 桌面端 Tern；iOS 暂不支持。  
+> **Worktree 零目录约定**：插件直接读取 Git 原生 `.git` / `.git/worktrees/*` 元数据识别分支归属与活跃会话目录，兼容 Worktrunk 默认兄弟目录、任意自定义 `worktree-path` 以及原生 `git worktree add`；若将 Worktree 放在仓库内部，扫描器也会自动跳过嵌套的 Git Worktree 目录。
 
 ---
 
@@ -233,7 +218,7 @@ Board: 打开看板
 常规扫描器不跳过围栏代码块（` ``` `）或 HTML 注释。避免在被扫描目录的文档示例里写带匹配标签的 `- [ ]`，或将该目录/标签加入 `sync.exclude_tags`、改为仅扫描专门的任务目录。
 
 **6. Worktree 创建后，会话没有自动关联或标签未自动匹配？**  
-请对照本文第 1 节检查 Worktrunk 配置：确保 Worktree 创建在 `<repo>/.worktrunk/worktrees/<branch>` 下，而非仓库同级目录。
+确认该 Worktree 目录内存在正常的 Git `.git` 指针文件且指向当前已注册看板的主仓库（`git worktree list` 中可见），并确认对应的主仓库已通过 `Board: 打开看板` 或 `agent.tag_sessions` 注册。若在外部终端手工新建了 Worktree，切回聚焦该 `omp` 窗格即可触发即时识别。
 
 **7. 如何清理长期积压的已完成任务？**  
 点击看板工具栏 **「配置」**，滚动到底部 **「维护操作」** 分区点击 **「清理已完成任务」**。系统会先计算完成日期（`✅ YYYY-MM-DD`）满 30 天的任务列表并要求二次确认，同时自动跳过仍有存活会话或存在重复 ID 的任务。

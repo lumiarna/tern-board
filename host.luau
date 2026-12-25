@@ -3,6 +3,7 @@
 
 local board_host = require("./lib/adapter/board_host")
 local const = require("./lib/domain/const")
+local git_worktree = require("./lib/infra/worktree/git_worktree")
 local omp = require("./lib/infra/agent/omp")
 local paths = require("./lib/infra/fs/paths")
 local store = require("./lib/infra/fs/store")
@@ -37,6 +38,7 @@ sync_host.set_ports({
 	now_ms = tern.now,
 	warn = store.warn,
 	resolve_jsonl_paths_batch = omp.resolve_jsonl_paths_batch,
+	list_repo_worktrees = git_worktree.list_repo_worktrees,
 	read_first_line_titles_batch = omp.read_first_line_titles_batch,
 })
 

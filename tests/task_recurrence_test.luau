@@ -543,9 +543,6 @@ test("cmd_worktree_merge defers 🏁 delete / 🔁 until wt merge succeeds and e
 
 	cmd_ports.set({
 		fs = {
-			resolve_worktree_dir_for_branch = function()
-				return "/mock/proj", false
-			end,
 			is_existing_dir = function()
 				return true
 			end,
@@ -556,6 +553,9 @@ test("cmd_worktree_merge defers 🏁 delete / 🔁 until wt merge succeeds and e
 			end,
 		} :: any,
 		worktree = {
+			resolve_dir_for_branch = function()
+				return nil, false
+			end,
 			merge_worktree_for_card = function(branch: string, _deps: any, cx: any, on_done: any)
 				if merge_should_succeed then
 					on_done({ outcome = "merged", branch = branch }, nil, cx)
@@ -597,6 +597,15 @@ test("cmd_worktree_merge defers 🏁 delete / 🔁 until wt merge succeeds and e
 			end,
 			process_run = function()
 				return nil
+			end,
+			fs_list = function()
+				return function() return {} end
+			end,
+			fs_read = function()
+				return function() return "" end
+			end,
+			fs_exists = function()
+				return function() return false end
 			end,
 			timer = function()
 				return nil

@@ -4,6 +4,7 @@
 local config = require("./config")
 local const = require("./const")
 local path_util = require("./path_util")
+local worktree_index = require("./worktree_index")
 
 local CMD_PREFIX = const.CMD_PREFIX
 
@@ -93,30 +94,37 @@ end
 
 function status.match_projects_for_agent_cwd<P>(
 	raw_cwd: string?,
-	projects_by_pid: { [string]: P }
+	projects_by_pid: { [string]: P },
+	wt_index: worktree_index.WorktreeIndex?
 ): { MatchedAgentProject<P> }
 	local out: { MatchedAgentProject<P> } = {}
 	if type(raw_cwd) ~= "string" or raw_cwd == "" then
+		return out
+	end
+	local prepared = worktree_index.prepare_cwd(wt_index, raw_cwd)
+	if prepared == nil then
 		return out
 	end
 	-- 按命中优先级排序：本目录 cfg.root(1) > agent_cwd(2) > tag_sessions(3)，同级按 pid 字典序
 	for _, proj in pairs(projects_by_pid) do
 		local p = (proj :: any) :: ProjectLike
 		if p and p.cfg then
-			local m = config.match_agent_cwd_to_board(p.cfg, raw_cwd)
+			local m = config.match_agent_cwd_to_board_prepared(p.cfg, prepared)
 			if m.matched then
 				table.insert(out, { proj = proj, match = m })
 			end
 		end
 	end
-	table.sort(out, function(a: MatchedAgentProject<P>, b: MatchedAgentProject<P>): boolean
-		local ra = a.match.match_rank or 99
-		local rb = b.match.match_rank or 99
-		if ra ~= rb then
-			return ra < rb
-		end
-		return ((a.proj :: any) :: ProjectLike).cfg.pid < ((b.proj :: any) :: ProjectLike).cfg.pid
-	end)
+	if #out > 1 then
+		table.sort(out, function(a: MatchedAgentProject<P>, b: MatchedAgentProject<P>): boolean
+			local ra = a.match.match_rank or 99
+			local rb = b.match.match_rank or 99
+			if ra ~= rb then
+				return ra < rb
+			end
+			return ((a.proj :: any) :: ProjectLike).cfg.pid < ((b.proj :: any) :: ProjectLike).cfg.pid
+		end)
+	end
 	return out
 end
 
@@ -323,7 +331,8 @@ end
 function status.resolve_task_lane_for_pane<P>(
 	pane: PaneLike,
 	projects_by_pid: { [string]: P },
-	linked_task_by_pane: { [number]: string }?
+	linked_task_by_pane: { [number]: string }?,
+	wt_index: worktree_index.WorktreeIndex?
 ): (boolean, string?, P?)
 	local pane_id = pane.pane
 	if pane_id == nil or linked_task_by_pane == nil then
@@ -333,7 +342,7 @@ function status.resolve_task_lane_for_pane<P>(
 	if type(linked_task) ~= "string" or linked_task == "" then
 		return false, nil, nil
 	end
-	local matches = status.match_projects_for_agent_cwd(pane.cwd, projects_by_pid)
+	local matches = status.match_projects_for_agent_cwd(pane.cwd, projects_by_pid, wt_index)
 	for _, m in ipairs(matches) do
 		local found, lane = status.find_task_lane_in_project((m.proj :: any) :: ProjectLike, linked_task)
 		if found then
@@ -348,7 +357,8 @@ local function resolve_desired_tab_color<P>(
 	tab_panes: { PaneLike }?,
 	projects_by_pid: { [string]: P },
 	omp_agent_panes: { [number]: boolean }?,
-	linked_task_by_pane: { [number]: string }?
+	linked_task_by_pane: { [number]: string }?,
+	wt_index: worktree_index.WorktreeIndex?
 ): string?
 	if tab_panes == nil or #tab_panes == 0 then
 		return nil
@@ -358,7 +368,7 @@ local function resolve_desired_tab_color<P>(
 		if not status.is_omp_agent_pane(pane, omp_agent_panes) then
 			return nil
 		end
-		local found, lane = status.resolve_task_lane_for_pane(pane, projects_by_pid, linked_task_by_pane)
+		local found, lane = status.resolve_task_lane_for_pane(pane, projects_by_pid, linked_task_by_pane, wt_index)
 		if not found then
 			return nil
 		end
@@ -398,7 +408,8 @@ function status.plan_agent_tab_colors<P>(
 	projects_by_pid: { [string]: P },
 	omp_agent_panes: { [number]: boolean }?,
 	linked_task_by_pane: { [number]: string }?,
-	managed_tab_colors: { [number]: string }
+	managed_tab_colors: { [number]: string },
+	wt_index: worktree_index.WorktreeIndex?
 ): ({ TabColorAction }, { [number]: boolean })
 	local panes_by_tab: { [number]: { PaneLike } } = {}
 	for _, p in ipairs(panes) do
@@ -421,7 +432,8 @@ function status.plan_agent_tab_colors<P>(
 			panes_by_tab[tab.id],
 			projects_by_pid,
 			omp_agent_panes,
-			linked_task_by_pane
+			linked_task_by_pane,
+			wt_index
 		)
 		local current_color = if type(tab.color) == "string" and tab.color ~= "" then tab.color else nil
 		local managed_color = managed_tab_colors[tab.id]
@@ -463,11 +475,26 @@ end
 
 -- 判断给定窗格是否处于匹配项目的已关联任务 omp Agent 窗格上下文中；
 -- 与底部状态栏按钮共享同一纯内存判定（< 4ms），返回所属项目与任务泳道。
+local function resolve_owner_and_lane_from_matches<P>(
+	matches: { MatchedAgentProject<P> },
+	linked_task: string
+): (ProjectLike, string?)
+	for _, m in ipairs(matches) do
+		local proj = (m.proj :: any) :: ProjectLike
+		local found, lane = status.find_task_lane_in_project(proj, linked_task)
+		if found then
+			return proj, lane
+		end
+	end
+	return (matches[1].proj :: any) :: ProjectLike, nil
+end
+
 function status.resolve_linked_agent_pane_context<P>(
 	pane: PaneLike?,
 	projects_by_pid: { [string]: P },
 	omp_agent_panes: { [number]: boolean }?,
-	linked_task_by_pane: { [number]: string }?
+	linked_task_by_pane: { [number]: string }?,
+	wt_index: worktree_index.WorktreeIndex?
 ): (ProjectLike?, string?)
 	if pane == nil or status.is_board_pane(pane) then
 		return nil, nil
@@ -475,17 +502,15 @@ function status.resolve_linked_agent_pane_context<P>(
 	if not status.is_omp_agent_pane(pane, omp_agent_panes) then
 		return nil, nil
 	end
-	local matches = status.match_projects_for_agent_cwd(pane.cwd, projects_by_pid)
-	if #matches == 0 then
-		return nil, nil
-	end
 	local linked_task = if pane.pane ~= nil and linked_task_by_pane ~= nil then linked_task_by_pane[pane.pane] else nil
 	if linked_task == nil or linked_task == "" then
 		return nil, nil
 	end
-	local _, task_lane, matched_proj = status.resolve_task_lane_for_pane(pane, projects_by_pid, linked_task_by_pane)
-	local owner_proj = ((matched_proj or matches[1].proj) :: any) :: ProjectLike
-	return owner_proj, task_lane
+	local matches = status.match_projects_for_agent_cwd(pane.cwd, projects_by_pid, wt_index)
+	if #matches == 0 then
+		return nil, nil
+	end
+	return resolve_owner_and_lane_from_matches(matches, linked_task)
 end
 
 -- 命令面板 `available` 谓词：任务级命令仅在已关联任务的 omp Agent 窗格出现；
@@ -495,10 +520,11 @@ function status.is_agent_pane_task_command_available<P>(
 	projects_by_pid: { [string]: P },
 	omp_agent_panes: { [number]: boolean }?,
 	linked_task_by_pane: { [number]: string }?,
-	require_undone: boolean
+	require_undone: boolean,
+	wt_index: worktree_index.WorktreeIndex?
 ): boolean
 	local owner_proj, task_lane =
-		status.resolve_linked_agent_pane_context(pane, projects_by_pid, omp_agent_panes, linked_task_by_pane)
+		status.resolve_linked_agent_pane_context(pane, projects_by_pid, omp_agent_panes, linked_task_by_pane, wt_index)
 	if owner_proj == nil then
 		return false
 	end
@@ -512,12 +538,13 @@ local function format_agent_pane_segments<P>(
 	pane: PaneLike,
 	projects_by_pid: { [string]: P },
 	omp_agent_panes: { [number]: boolean }?,
-	linked_task_by_pane: { [number]: string }?
+	linked_task_by_pane: { [number]: string }?,
+	wt_index: worktree_index.WorktreeIndex?
 ): { StatusSegment }?
 	if not status.is_omp_agent_pane(pane, omp_agent_panes) then
 		return nil
 	end
-	local matches = status.match_projects_for_agent_cwd(pane.cwd, projects_by_pid)
+	local matches = status.match_projects_for_agent_cwd(pane.cwd, projects_by_pid, wt_index)
 	if #matches == 0 then
 		return nil
 	end
@@ -526,11 +553,8 @@ local function format_agent_pane_segments<P>(
 		return { make_command_segment("新建任务", "plus", "add-task") }
 	end
 
-	local owner_proj, task_lane =
-		status.resolve_linked_agent_pane_context(pane, projects_by_pid, omp_agent_panes, linked_task_by_pane)
-	if owner_proj == nil then
-		return nil
-	end
+	-- 单趟复用 `matches`，避免在 4ms 状态栏热路径里重复 3 遍项目与 Worktree 匹配。
+	local owner_proj, task_lane = resolve_owner_and_lane_from_matches(matches, linked_task)
 	local segs: { StatusSegment } = { make_command_segment("编辑任务", "edit", "edit-task") }
 	if task_lane ~= "Done" then
 		table.insert(segs, make_worktree_segment(owner_proj))
@@ -547,12 +571,12 @@ function status.format_status_segments<P>(
 	projects_by_pid: { [string]: P },
 	omp_agent_panes: { [number]: boolean }?,
 	linked_task_by_pane: { [number]: string }?,
-	_board_pane_pids: { [string]: string }?
+	wt_index: worktree_index.WorktreeIndex?
 ): { StatusSegment }?
 	if status.is_board_pane(pane) then
 		return nil
 	end
-	return format_agent_pane_segments(pane, projects_by_pid, omp_agent_panes, linked_task_by_pane)
+	return format_agent_pane_segments(pane, projects_by_pid, omp_agent_panes, linked_task_by_pane, wt_index)
 end
 
 return status
