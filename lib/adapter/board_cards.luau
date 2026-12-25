@@ -340,7 +340,7 @@ local function build_card_session_status_strip(ui: any, card: board_model.CardPr
 end
 
 -- 卡片级快捷操作条（仅选中态且未完成渲染，消除悬停触发布局跳动）：
--- 与编辑任务面板保持一致，提供「新建会话」「新建 Worktree」「关联会话…」三项快捷动作；完成收口收敛至下方泳道行右侧独立 `✓ Done` 按钮。
+-- 与编辑任务面板保持一致，提供「新建会话」「新建 Worktree」「关联会话」三项快捷动作；完成收口收敛至下方泳道行右侧独立 `✓ Done` 按钮。
 local function build_card_agent_strip(
 	ui: any,
 	card: board_model.CardProjection,
@@ -368,7 +368,7 @@ local function build_card_agent_strip(
 			title = "为该任务创建独立 Git Worktree 并启动 Agent 会话",
 			actions = { click = "start-worktree=" .. card.id_key },
 		}),
-		ui.button("关联会话…", {
+		ui.button("关联会话", {
 			key = "card-pick-session",
 			icon = "link",
 			size = "sm",

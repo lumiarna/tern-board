@@ -1994,7 +1994,7 @@ local function build_task_editor_overlay(
 				variant = "quiet",
 				actions = { click = "start-worktree=" .. ed.id_key },
 			}),
-			ui.button("关联会话…", {
+			ui.button("关联会话", {
 				key = "editor-pick-session",
 				icon = "link",
 				size = "sm",
