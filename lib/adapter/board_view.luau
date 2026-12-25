@@ -145,6 +145,12 @@ local MASONRY_GAP_PX = 10
 
 local with_props = board_cards.with_props
 
+-- 分组标题去除前置装饰 Emoji，保留「1 - 最高」等纯文字层级，避免多个蓝色方块 Emoji 难以区分。
+local function strip_leading_emoji_label(label: string): string
+	local sp = label:find(" ", 1, true)
+	return if sp ~= nil then label:sub(sp + 1) else label
+end
+
 -- 将卡片节点克隆为纯展示用原位拖拽幽灵副本：
 -- 剥离交互与布局追踪属性（key/motionKey/actions/drop/drag/hovercard/title），避免重复 motionKey 冲突或误接管 drop/点击。
 local function clone_card_as_drag_ghost(node: any, ghost_root_key: string?): any
@@ -226,58 +232,83 @@ local function compute_masonry_col_count(cols: number, item_count: number): numb
 	return math.max(1, math.min(by_width, item_count))
 end
 
-local function estimate_priority_group_weight(pg: board_model.ProjectedPriorityGroup): number
+local function estimate_priority_group_weight(pg: board_model.ProjectedPriorityGroup, selected_id: string?): number
 	if pg.collapsed then
-		return 48
+		return 42
 	end
 	if #pg.cards == 0 then
-		return 114
+		return 82
 	end
-	local h = 64
+	local h = 52
+	local has_done = false
 	for i, card in ipairs(pg.cards) do
-		h += board_cards.estimate_card_weight(card)
+		if card.is_done then
+			has_done = true
+		end
+		h += board_cards.estimate_card_weight(card, selected_id ~= nil and card.id_key == selected_id)
 		if i > 1 then
 			h += 6
 		end
 	end
+	if has_done and #pg.cards > 1 then
+		h += 8
+	end
 	return h
 end
 
-local function estimate_tag_group_weight(tg: board_model.ProjectedTagGroup): number
-	if tg.collapsed then
-		return 48
+local function estimate_empty_targets_height(empty_count: number): number
+	if empty_count <= 0 then
+		return 0
 	end
-	local h = 64
+	local rows = math.ceil(empty_count / 4)
+	return rows * 24 + 4
+end
+
+local function estimate_tag_group_weight(tg: board_model.ProjectedTagGroup, selected_id: string?): number
+	if tg.collapsed then
+		return 42
+	end
+	local h = 52
+	local empty_count = 0
 	for _, sg in ipairs(tg.subgroups) do
-		h += 28
-		for i, card in ipairs(sg.cards) do
-			h += board_cards.estimate_card_weight(card)
-			if i > 1 then
-				h += 6
+		if #sg.cards == 0 then
+			empty_count += 1
+		else
+			h += 28
+			for i, card in ipairs(sg.cards) do
+				h += board_cards.estimate_card_weight(card, selected_id ~= nil and card.id_key == selected_id)
+				if i > 1 then
+					h += 6
+				end
 			end
 		end
 	end
-	return h
+	return h + estimate_empty_targets_height(empty_count)
 end
 
-local function estimate_date_bucket_weight(b: board_model.DateBucket): number
+local function estimate_date_bucket_weight(b: board_model.DateBucket, selected_id: string?): number
 	if b.collapsed then
-		return 48
+		return 42
 	end
 	if #b.subgroups == 0 then
-		return 92
+		return 82
 	end
-	local h = 64
+	local h = 52
+	local empty_count = 0
 	for _, sg in ipairs(b.subgroups) do
-		h += 28
-		for i, c in ipairs(sg.cards) do
-			h += board_cards.estimate_card_weight(c)
-			if i > 1 then
-				h += 6
+		if #sg.cards == 0 then
+			empty_count += 1
+		else
+			h += 28
+			for i, c in ipairs(sg.cards) do
+				h += board_cards.estimate_card_weight(c, selected_id ~= nil and c.id_key == selected_id)
+				if i > 1 then
+					h += 6
+				end
 			end
 		end
 	end
-	return h
+	return h + estimate_empty_targets_height(empty_count)
 end
 
 local function build_masonry_container(ui: any, grid_key: string, items: { MasonryItem }, cols: number): any
@@ -332,7 +363,7 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 			view_btns,
 			ui.button(def.label, {
 				key = "view-" .. def.id,
-				size = "sm",
+				size = "md",
 				on = view_def.id == def.id,
 				actions = { click = "set-view=" .. def.id },
 			})
@@ -340,11 +371,10 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 	end
 	local view_group = with_props(
 		ui.row({
-			with_props(ui.text({ ui.span("视图", "muted") }), { role = "board.tb-label" }),
 			ui.node("buttons", {
 				key = "view-btns",
 				variant = "joined",
-				size = "sm",
+				size = "md",
 				label = "视图",
 			}, view_btns),
 		}),
@@ -357,37 +387,36 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 		local eff_slice = board_model.normalize_slice_filter(ui_state.slice)
 		slice_group = with_props(
 			ui.row({
-				with_props(ui.text({ ui.span("范围", "muted") }), { role = "board.tb-label" }),
 				ui.node("buttons", {
 					key = "slice-btns",
 					variant = "joined",
-					size = "sm",
+					size = "md",
 					label = "范围",
 				}, {
-					ui.button("全部 (" .. tostring(proj.slice_counts.all) .. ")", {
+					ui.button("全部", {
 						key = "slice-all",
-						size = "sm",
+						size = "md",
 						on = eff_slice == "all",
 						title = if show_done_checked then "显示全部任务（含已完成）" else "显示全部未完成任务",
 						actions = { click = "set-slice=all" },
 					}),
 					ui.button("今天 (" .. tostring(proj.slice_counts.today) .. ")", {
 						key = "slice-today",
-						size = "sm",
+						size = "md",
 						on = eff_slice == "today",
 						title = "显示今天/逾期及未排期任务",
 						actions = { click = "set-slice=today" },
 					}),
 					ui.button("明天 (" .. tostring(proj.slice_counts.tomorrow) .. ")", {
 						key = "slice-tomorrow",
-						size = "sm",
+						size = "md",
 						on = eff_slice == "tomorrow",
 						title = "显示截至明天（含今天/逾期）及未排期任务",
 						actions = { click = "set-slice=tomorrow" },
 					}),
 					ui.button("7 天内 (" .. tostring(proj.slice_counts.week) .. ")", {
 						key = "slice-week",
-						size = "sm",
+						size = "md",
 						on = eff_slice == "week",
 						title = "显示截至 7 天内（含今天/逾期）及未排期任务",
 						actions = { click = "set-slice=week" },
@@ -460,42 +489,44 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 		and ui_state.ai_state.plan == nil
 		and ui_state.modal ~= "ai_prioritize"
 	local ai_btn_label = if ai_running
-		then "⏳ AI 分析中…"
-		elseif ai_ready then "✨ 查看 AI 建议"
-		elseif ai_failed then "⚠️ 查看 AI 失败"
-		else "✨ AI 排优先级"
+		then "AI 分析中…"
+		elseif ai_ready then "查看 AI 建议"
+		elseif ai_failed then "查看 AI 失败"
+		else "AI 排优先级"
+	local ai_btn_icon = if ai_failed and not ai_running and not ai_ready then "warn" else "sparkle"
 
 	local is_syncing = (ui_state.is_syncing == true)
 	local right_actions: { any } = {
 		search_box,
-		ui.button(if is_syncing then "同步中…" else "同步", {
+		ui.button("", {
 			key = "btn-sync",
 			icon = "refresh",
-			size = "sm",
+			busy = is_syncing,
+			size = "md",
 			variant = "default",
-			disabled = is_syncing,
-			title = if is_syncing then "正在同步 Markdown 任务…" else "同步 Markdown 任务与看板状态",
+			title = "同步",
 			actions = { click = "sync-project" },
 		}),
-		ui.button("配置", {
+		ui.button("", {
 			key = "btn-config",
 			icon = "settings",
-			size = "sm",
-			variant = if ui_state.modal == "config_editor" then "primary" else "default",
-			title = "可视化编辑当前项目 .tern/board.json 配置",
+			size = "md",
+			variant = "default",
+			title = "配置",
 			actions = { click = "open-config-editor" },
 		}),
 		ui.button(ai_btn_label, {
 			key = "btn-ai-prio",
-			size = "sm",
-			variant = if ai_running or ai_ready then "primary" else "default",
+			icon = ai_btn_icon,
+			size = "md",
+			variant = "default",
 			title = "调用 AI 分析当前任务并生成优先级建议（预览确认后写回）",
 			actions = { click = "open-ai-prioritize" },
 		}),
 		ui.button("新建任务", {
 			key = "btn-add-task",
 			icon = "plus",
-			size = "sm",
+			size = "md",
 			variant = "primary",
 			title = "在当前项目新建任务",
 			actions = { click = "add-task" },
@@ -503,7 +534,7 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 	}
 
 	local top_row_items: { any } = {
-		ui.text({ ui.span(ui_state.project_name, "strong") }),
+		ui.text({ ui.span(ui_state.project_name, "title") }),
 		view_group,
 	}
 	if slice_group ~= nil then
@@ -669,7 +700,18 @@ local function build_priority_group_card(
 		)
 	end
 
-	return ui.card(pg.title, card_body, {
+	local plain_title = strip_leading_emoji_label(pg.title)
+	local sp = plain_title:find(" ", 1, true)
+	local num_txt = if sp ~= nil then plain_title:sub(1, sp - 1) else plain_title
+	local rest_txt = if sp ~= nil then plain_title:sub(sp) else ""
+	-- 颜色仅承载优先级紧迫语义：最高/高/中分别用错误、警示、强调色阶，其余回归中性灰。
+	local num_style = if pg.priority == "1"
+		then "strong error"
+		elseif pg.priority == "2" then "strong warning"
+		elseif pg.priority == "3" then "strong accent"
+		else "muted"
+	local head_spans = { ui.span(num_txt, num_style), ui.span(rest_txt, "strong") }
+	return ui.card(head_spans, card_body, {
 		key = "pg-" .. pg.id,
 		motionKey = "pg-" .. pg.id,
 		role = if is_none then "board.cluster-card board.bucket-unassigned" else "board.cluster-card",
@@ -690,21 +732,22 @@ local function build_empty_search_panel(
 	action_buttons: { any },
 	icon: string?
 ): any
-	local nodes: { any } = {
-		ui.node("empty", {
-			key = empty_key,
-			icon = icon or "search",
-			title = title,
-			detail = detail,
-		}),
-	}
-	if #action_buttons > 0 then
-		table.insert(
-			nodes,
-			with_props(ui.row(action_buttons), { key = panel_key .. "-actions", role = "board.empty-actions" })
-		)
+	-- 原生 empty 组件的说明行属性名为 text，操作按钮直接作为子节点进入 .sf-empty-acts。
+	local btns: { any } = {}
+	for _, btn in ipairs(action_buttons) do
+		table.insert(btns, with_props(btn, { size = "md" }))
 	end
-	return with_props(ui.col(nodes), { key = panel_key, role = "board.empty-wrap" })
+	return with_props(
+		ui.col({
+			ui.node("empty", {
+				key = empty_key,
+				icon = icon or "search",
+				title = title,
+				text = detail,
+			}, btns),
+		}),
+		{ key = panel_key, role = "board.empty-wrap" }
+	)
 end
 
 local function build_priority_grid(
@@ -717,8 +760,8 @@ local function build_priority_grid(
 	if trimmed_search ~= "" and proj.matched_count == 0 then
 		local eff_slice = board_model.normalize_slice_filter(ui_state.slice)
 		local detail = if eff_slice ~= "all" and proj.slice_counts.all > 0
-			then "当前日期范围下没有符合筛选条件的任务，可清空筛选或切换至「全部」范围。"
-			else "当前没有符合该筛选条件的未完成任务，可清空筛选条件查看全部任务。"
+			then "当前日期范围无匹配任务，可清空筛选或切换「全部」。"
+			else "没有符合筛选条件的未完成任务，可清空筛选查看。"
 		local actions: { any } = {
 			ui.button("清空筛选", {
 				key = "empty-clear-search",
@@ -747,13 +790,14 @@ local function build_priority_grid(
 		)
 	end
 
+	-- 严格遵循领域排序 1 < 2 < 3 < 无(3.5) < 4 < 5：无优先级位于 3 与 4 之间。
 	local items: { MasonryItem } = {}
 	for _, def in ipairs(board_model.PRIORITY_GROUPS) do
 		local pg = proj.priority_groups_by_id[def.id]
 		if pg then
 			table.insert(items, {
 				node = build_priority_group_card(ui, pg, ui_state.selected_id, targets, ui_state.starting_session_ids),
-				weight = estimate_priority_group_weight(pg),
+				weight = estimate_priority_group_weight(pg, ui_state.selected_id),
 			})
 		end
 	end
@@ -768,6 +812,7 @@ local function build_tag_group_card(
 	starting_session_ids: { [string]: boolean }?
 ): any
 	local sub_nodes: { any } = {}
+	local empty_nodes: { any } = {}
 	local motion_scope = "tg-" .. tg.node_token
 	for _, sg in ipairs(tg.subgroups) do
 		local open_rows: { any } = {}
@@ -788,7 +833,9 @@ local function build_tag_group_card(
 							targets,
 							motion_scope,
 							true,
-							"drop-tag-card"
+							"drop-tag-card",
+							nil,
+							tg.tag
 						)
 					)
 				)
@@ -807,14 +854,15 @@ local function build_tag_group_card(
 							motion_scope,
 							true,
 							"drop-tag-card",
-							is_starting
+							is_starting,
+							tg.tag
 						)
 					)
 				)
 			end
 		end
 		local head_node = with_props(
-			ui.text({ ui.span(sg.label .. " (" .. tostring(#sg.cards) .. ")", "muted") }),
+			ui.text({ ui.span(strip_leading_emoji_label(sg.label) .. " (" .. tostring(#sg.cards) .. ")", "muted") }),
 			{
 				key = "tsgh-" .. tg.node_token .. "-" .. sg.priority_group_id,
 				role = "board.date-section-head",
@@ -842,13 +890,25 @@ local function build_tag_group_card(
 			)
 		end
 		local is_empty_sg = (#open_rows == 0 and #done_rows == 0)
+		local sg_node = ui.node("col", {
+			key = "tsg-" .. tg.node_token .. "-" .. sg.priority_group_id,
+			role = if is_empty_sg then "board.date-section board.date-section-empty" else "board.date-section",
+			drop = "drop-tag",
+		}, sg_children)
+		if is_empty_sg then
+			table.insert(empty_nodes, sg_node)
+		else
+			table.insert(sub_nodes, sg_node)
+		end
+	end
+	if #empty_nodes > 0 then
 		table.insert(
 			sub_nodes,
-			ui.node("col", {
-				key = "tsg-" .. tg.node_token .. "-" .. sg.priority_group_id,
-				role = if is_empty_sg then "board.date-section board.date-section-empty" else "board.date-section",
-				drop = "drop-tag",
-			}, sg_children)
+			ui.node("row", {
+				key = "empty-targets-" .. tg.node_token,
+				role = "board.empty-targets",
+				wrap = true,
+			}, empty_nodes)
 		)
 	end
 
@@ -874,8 +934,8 @@ local function build_tag_grid(
 	if trimmed_search ~= "" and proj.matched_count == 0 then
 		local eff_slice = board_model.normalize_slice_filter(ui_state.slice)
 		local detail = if eff_slice ~= "all" and proj.slice_counts.all > 0
-			then "当前日期范围下没有符合筛选条件的任务，可清空筛选或切换至「全部」范围。"
-			else "当前没有符合该筛选条件的未完成任务，可清空筛选条件查看全部任务。"
+			then "当前日期范围无匹配任务，可清空筛选或切换「全部」。"
+			else "没有符合筛选条件的未完成任务，可清空筛选查看。"
 		local actions: { any } = {
 			ui.button("清空筛选", {
 				key = "empty-clear-search",
@@ -908,7 +968,7 @@ local function build_tag_grid(
 	for _, tg in ipairs(proj.tag_groups) do
 		table.insert(items, {
 			node = build_tag_group_card(ui, tg, ui_state.selected_id, targets, ui_state.starting_session_ids),
-			weight = estimate_tag_group_weight(tg),
+			weight = estimate_tag_group_weight(tg, ui_state.selected_id),
 		})
 	end
 	return build_masonry_container(ui, "tag-grid", items, ui_state.cols)
@@ -936,7 +996,7 @@ local function build_date_view(
 				"date-empty-wrap",
 				"date-empty",
 				"没有匹配「" .. trimmed_search .. "」的任务",
-				"日期视图下没有符合该筛选条件的未完成任务，可清空筛选条件查看全部任务。",
+				"日期视图下无匹配任务，可清空筛选查看全部。",
 				{
 					ui.button("清空筛选", {
 						key = "empty-clear-search",
@@ -977,6 +1037,7 @@ local function build_date_view(
 	local bucket_items: { MasonryItem } = {}
 	for _, b in ipairs(proj.date_buckets) do
 		local sub_nodes: { any } = {}
+		local empty_nodes: { any } = {}
 		if #b.subgroups == 0 then
 			local empty_label = if b.key == "1_hard_due" then "今天无硬截止" else "暂无任务"
 			table.insert(
@@ -1033,7 +1094,7 @@ local function build_date_view(
 					end
 				end
 				local head_node = with_props(
-					ui.text({ ui.span(sg.label .. " (" .. tostring(#sg.cards) .. ")", "muted") }),
+					ui.text({ ui.span(strip_leading_emoji_label(sg.label) .. " (" .. tostring(#sg.cards) .. ")", "muted") }),
 					{
 						key = "sgh-" .. b.key .. "-" .. sg.priority_group_id,
 						role = "board.date-section-head",
@@ -1060,22 +1121,34 @@ local function build_date_view(
 				end
 				local is_empty_sg = (#open_rows == 0 and #done_rows == 0)
 				-- 使用 col 而非 section，避免 Tern section 默认左侧缩进与竖线挤压卡片宽度导致操作按钮换行。
-				table.insert(
-					sub_nodes,
-					ui.node("col", {
-						key = "sg-" .. b.key .. "-" .. sg.priority_group_id,
-						role = if is_empty_sg then "board.date-section board.date-section-empty" else "board.date-section",
-						drop = "drop-date-priority",
-					}, sg_children)
-				)
+				local sg_node = ui.node("col", {
+					key = "sg-" .. b.key .. "-" .. sg.priority_group_id,
+					role = if is_empty_sg then "board.date-section board.date-section-empty" else "board.date-section",
+					drop = "drop-date-priority",
+				}, sg_children)
+				if is_empty_sg then
+					table.insert(empty_nodes, sg_node)
+				else
+					table.insert(sub_nodes, sg_node)
+				end
 			end
+		end
+		if #empty_nodes > 0 then
+			table.insert(
+				sub_nodes,
+				ui.node("row", {
+					key = "empty-targets-" .. b.key,
+					role = "board.empty-targets",
+					wrap = true,
+				}, empty_nodes)
+			)
 		end
 		local bucket_meta = if b.key == "1_hard_due" and b.total > 3
 			then (tostring(b.total) .. " 条 · 超健康线 3 条")
 			else (tostring(b.total) .. " 条")
 		local is_unplanned = (b.key == "6_unplanned")
 		table.insert(bucket_items, {
-			node = ui.card(b.label, sub_nodes, {
+			node = ui.card(strip_leading_emoji_label(b.label), sub_nodes, {
 				key = "bucket-" .. b.key,
 				motionKey = "bucket-" .. b.key,
 				role = if is_unplanned then "board.cluster-card board.bucket-unassigned" else "board.cluster-card",
@@ -1084,7 +1157,7 @@ local function build_date_view(
 				collapsible = true,
 				collapsed = b.collapsed,
 			}),
-			weight = estimate_date_bucket_weight(b),
+			weight = estimate_date_bucket_weight(b, ui_state.selected_id),
 		})
 	end
 
@@ -1103,18 +1176,18 @@ local function build_ai_config_phase(ui: any, ai_state: AiUiState): (string, { a
 				ui.node("buttons", {
 					key = "ai-scope-btns",
 					variant = "joined",
-					size = "sm",
+					size = "md",
 					label = "评估范围",
 				}, {
 					ui.button("仅 0 - 无 (" .. tostring(ai_state.unassigned_count) .. ")", {
 						key = "ai-scope-unassigned",
-						size = "sm",
+						size = "md",
 						on = ai_state.scope == "unassigned",
 						actions = { click = "ai-set-scope=unassigned" },
 					}),
 					ui.button("当前范围全部 (" .. tostring(ai_state.current_count) .. ")", {
 						key = "ai-scope-current",
-						size = "sm",
+						size = "md",
 						on = ai_state.scope == "current",
 						actions = { click = "ai-set-scope=current" },
 					}),
@@ -1159,19 +1232,20 @@ local function build_ai_config_phase(ui: any, ai_state: AiUiState): (string, { a
 	local foot_btns: { any } = {
 		ui.button("取消", {
 			key = "ai-close",
-			size = "sm",
-			variant = "quiet",
+			size = "md",
+			variant = "default",
 			actions = { click = "close-modal" },
 		}),
-		ui.button("✨ 开始分析 (" .. tostring(ai_state.candidate_count) .. " 条)", {
+		ui.button("开始分析 (" .. tostring(ai_state.candidate_count) .. " 条)", {
 			key = "ai-start",
-			size = "sm",
+			icon = "sparkle",
+			size = "md",
 			variant = "primary",
 			disabled = ai_state.candidate_count == 0,
 			actions = { click = "ai-start" },
 		}),
 	}
-	return "✨ AI 自动排优先级", body_nodes, foot_btns
+	return "AI 排优先级", body_nodes, foot_btns
 end
 
 local function build_ai_running_phase(ui: any, ai_state: AiUiState): (string, { any }, { any })
@@ -1186,17 +1260,18 @@ local function build_ai_running_phase(ui: any, ai_state: AiUiState): (string, { 
 	local foot_btns: { any } = {
 		ui.button("取消分析", {
 			key = "ai-cancel",
-			size = "sm",
-			variant = "quiet",
+			size = "md",
+			variant = "default",
 			actions = { click = "ai-cancel" },
 		}),
 		ui.button("后台等待", {
 			key = "ai-hide",
-			size = "sm",
+			size = "md",
+			variant = "primary",
 			actions = { click = "ai-hide" },
 		}),
 	}
-	return "⏳ AI 正在排优先级", body_nodes, foot_btns
+	return "AI 正在排优先级", body_nodes, foot_btns
 end
 
 local function build_ai_error_phase(ui: any, ai_state: AiUiState): (string, { any }, { any })
@@ -1366,23 +1441,23 @@ local function build_ai_preview_phase(ui: any, plan: board_ai.AiPrioritizePlan):
 	local foot_btns: { any } = {
 		ui.button("取消", {
 			key = "ai-close",
-			size = "sm",
-			variant = "quiet",
+			size = "md",
+			variant = "default",
 			actions = { click = "close-modal" },
 		}),
 		ui.button(apply_label, {
 			key = "ai-apply",
-			size = "sm",
+			size = "md",
 			variant = "primary",
 			disabled = selected_md_changes == 0,
 			actions = { click = "ai-apply" },
 		}),
 	}
-	return "✨ AI 自动排优先级", body_nodes, foot_btns
+	return "AI 排优先级", body_nodes, foot_btns
 end
 
 local function build_ai_prioritize_modal(ui: any, ai_state: AiUiState): any
-	local head_title = "✨ AI 自动排优先级"
+	local head_title = "AI 排优先级"
 	local body_nodes: { any } = {}
 	local foot_btns: { any } = {}
 
@@ -1396,7 +1471,7 @@ local function build_ai_prioritize_modal(ui: any, ai_state: AiUiState): any
 		head_title, body_nodes, foot_btns = build_ai_preview_phase(ui, ai_state.plan)
 	end
 
-	local foot = with_props(ui.row(foot_btns), { key = "modal-ai-foot" })
+	local foot = with_props(ui.row(foot_btns), { key = "modal-ai-foot", role = "board.ai-foot board.modal-foot" })
 	table.insert(body_nodes, 1, foot)
 
 	local overlay_props: { [string]: any } = {
@@ -1417,9 +1492,7 @@ end
 
 local function build_custom_date_modal(ui: any, today: string, cd_state: CustomDateUiState): any
 	local is_due = (cd_state.kind == "due")
-	local head_title = (if is_due then (const.DUE_EMOJI .. " 自定义截止日期") else (const.SCHEDULED_EMOJI .. " 自定义计划日期"))
-		.. " · "
-		.. cd_state.card_id_label
+	local head_title = (if is_due then "自定义截止日期" else "自定义计划日期") .. " · " .. cd_state.card_id_label
 
 	local trimmed_input = text.trim(cd_state.input_text)
 	local cal_val: string? = if text.is_valid_date_yyyy_mm_dd(trimmed_input)
@@ -1431,18 +1504,18 @@ local function build_custom_date_modal(ui: any, today: string, cd_state: CustomD
 		ui.row({
 			ui.button("取消", {
 				key = "custom-date-cancel",
-				size = "sm",
-				variant = "quiet",
+				size = "md",
+				variant = "default",
 				actions = { click = "close-modal" },
 			}),
 			ui.button("确定", {
 				key = "custom-date-confirm",
-				size = "sm",
+				size = "md",
 				variant = "primary",
 				actions = { click = "custom-date-confirm" },
 			}),
 		}),
-		{ key = "modal-custom-date-foot" }
+		{ key = "modal-custom-date-foot", role = "board.modal-foot" }
 	)
 
 	local body_nodes: { any } = {
@@ -1584,12 +1657,12 @@ end
 
 
 local EDITOR_PRIORITY_SPECS = {
-	{ key = "1", label = const.PRIORITY_HIGHEST_EMOJI .. " 最高" },
-	{ key = "2", label = const.PRIORITY_HIGH_EMOJI .. " 高" },
-	{ key = "3", label = const.PRIORITY_MEDIUM_EMOJI .. " 中" },
-	{ key = "clear", label = "⚪ 无" },
-	{ key = "4", label = const.PRIORITY_LOW_EMOJI .. " 低" },
-	{ key = "5", label = const.PRIORITY_LOWEST_EMOJI .. " 最低" },
+	{ key = "1", label = "最高" },
+	{ key = "2", label = "高" },
+	{ key = "3", label = "中" },
+	{ key = "clear", label = "无" },
+	{ key = "4", label = "低" },
+	{ key = "5", label = "最低" },
 }
 
 local function build_editor_field_group(ui: any, key: string, label: string, children: { any }): any
@@ -1623,9 +1696,9 @@ local function build_editor_date_field(
 		elseif kind == "sched" then "选择计划日期"
 		else "选择开始日期"
 	local field_label = if kind == "due"
-		then (const.DUE_EMOJI .. " 截止日期")
-		elseif kind == "sched" then (const.SCHEDULED_EMOJI .. " 计划日期")
-		else (const.START_EMOJI .. " 开始日期")
+		then "截止日期"
+		elseif kind == "sched" then "计划日期"
+		else "开始日期"
 	local has_val = type(val) == "string" and val ~= ""
 	local date_props: { [string]: any } = {
 		key = key_prefix .. "-date",
@@ -2085,10 +2158,12 @@ local function build_task_editor_overlay(
 	-- 7. 自动启动（`⚡ [HH:MM]`，开关 + 开启态可选 24 小时制触发时刻输入框）
 	local auto_on = (ed.auto_start == true)
 	local auto_row_items: { any } = {
-		ui.button(if auto_on then (const.AUTO_START_EMOJI .. " 已开启") else (const.AUTO_START_EMOJI .. " 关闭"), {
+		ui.button("自动启动", {
 			key = "editor-toggle-auto-start",
+			icon = "bolt",
 			size = "sm",
 			on = auto_on,
+			title = if auto_on then "点击关闭自动派发" else "点击开启自动派发",
 			actions = { click = "editor-toggle-auto-start" },
 		}),
 	}
@@ -2138,14 +2213,14 @@ local function build_task_editor_overlay(
 		build_editor_field_group(ui, "editor-title-field", "标题", title_nodes),
 		build_editor_field_group(ui, "editor-lane-field", "泳道", lane_nodes),
 		build_editor_field_group(ui, "editor-priority-field", "优先级", {
-			ui.node("buttons", { key = "editor-priority-group", size = "sm" }, prio_btns),
+			ui.node("buttons", { key = "editor-priority-group", variant = "joined", size = "sm" }, prio_btns),
 		}),
 		build_editor_date_field(ui, "start", today, ed.start_date, ed.start_open == true, ed.start_month),
 		build_editor_date_field(ui, "sched", today, ed.scheduled, ed.scheduled_open == true, ed.scheduled_month),
 		build_editor_date_field(ui, "due", today, ed.due, ed.due_open == true, ed.due_month),
-		build_editor_field_group(ui, "editor-recurrence-field", const.RECURRENCE_EMOJI .. " 周期重复", recurrence_nodes),
-		build_editor_field_group(ui, "editor-on-completion-field", const.ON_COMPLETION_EMOJI .. " 完成动作", on_completion_nodes),
-		build_editor_field_group(ui, "editor-auto-start-field", const.AUTO_START_EMOJI .. " 自动启动", auto_start_nodes),
+		build_editor_field_group(ui, "editor-recurrence-field", "周期重复", recurrence_nodes),
+		build_editor_field_group(ui, "editor-on-completion-field", "完成动作", on_completion_nodes),
+		build_editor_field_group(ui, "editor-auto-start-field", "自动启动", auto_start_nodes),
 		build_editor_field_group(ui, "editor-tags-field", "标签", tag_nodes),
 		build_editor_field_group(ui, "editor-notes-field", "备注", notes_nodes),
 	}
@@ -2155,6 +2230,7 @@ local function build_task_editor_overlay(
 
 	local overlay_props: { [string]: any } = {
 		key = "modal-task-editor",
+		role = "board.modal-task-editor",
 		side = if is_narrow then "bottom" else "right",
 		variant = "inset",
 		size = if is_narrow then 0.75 else "md",

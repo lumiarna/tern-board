@@ -737,7 +737,7 @@ test("board_cards and board_view render metadata badges, isomorphic lane rows, a
 		show_done = true,
 	})
 
-	-- 6a. 未选中态不渲染泳道行、快捷条与日期行；元数据展示 🔁 每周四 / ⚡ 08:40 / 🏁 delete
+	-- 6a. 未选中态不渲染泳道行、快捷条与日期行；元数据以原生图标配中文短词展示 每周四 / 08:40 / 完成后删除
 	local view_unsel = board_view.build(ui, proj, layout, {
 		project_name = "demo",
 		view = "priority",
@@ -753,15 +753,15 @@ test("board_cards and board_view render metadata badges, isomorphic lane rows, a
 	equal(find_node(card_a1_u, "card-lane"), nil, "unselected card hides lane strip")
 	equal(find_node(card_a1_u, "card-agent"), nil, "unselected card hides agent strip")
 	local meta_a1 = tree_text(assert(find_node(card_a1_u, "card-meta-text")))
-	assert_true(meta_a1:find("🔁 每周四", 1, true) ~= nil, "card meta shows 🔁 每周四")
-	assert_true(meta_a1:find("⚡ 08:40", 1, true) ~= nil, "card meta shows ⚡ 08:40")
-	assert_true(meta_a1:find("🏁 delete", 1, true) ~= nil, "card meta shows 🏁 delete")
+	assert_true(meta_a1:find("每周四", 1, true) ~= nil, "card meta shows 每周四")
+	assert_true(meta_a1:find("08:40", 1, true) ~= nil, "card meta shows 08:40")
+	assert_true(meta_a1:find("完成后删除", 1, true) ~= nil, "card meta shows 完成后删除")
 
-	-- 非受控 🔁 弱化展示原文，未知 🏁 不显示 🏁 delete
+	-- 非受控 🔁 弱化展示原文，未知 🏁 不显示删除提示
 	local card_a3_u = assert(find_node(view_unsel.main, "card-a3"))
 	local meta_a3 = tree_text(assert(find_node(card_a3_u, "card-meta-text")))
-	assert_true(meta_a3:find("🔁 every 2 weeks", 1, true) ~= nil, "unsupported recurrence displays raw text")
-	assert_true(meta_a3:find("🏁", 1, true) == nil, "unknown 🏁 does not display 🏁 delete")
+	assert_true(meta_a3:find("every 2 weeks", 1, true) ~= nil, "unsupported recurrence displays raw text")
+	assert_true(meta_a3:find("完成后删除", 1, true) == nil, "unknown 🏁 does not display 完成后删除")
 
 	-- 6b. 选中未完成卡 A1：card-agent 无「完成任务」，card-lane 在 card-dates 上方
 	local view_sel_open = board_view.build(ui, proj, layout, {

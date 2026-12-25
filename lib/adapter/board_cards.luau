@@ -16,7 +16,6 @@ export type DateTargets = {
 }
 
 type SessionRowStyleSpec = {
-	icon: string,
 	state_label: string,
 	variant: string,
 	hint: string,
@@ -24,25 +23,21 @@ type SessionRowStyleSpec = {
 
 local SESSION_ROW_SPECS: { [string]: SessionRowStyleSpec } = {
 	waiting_input = {
-		icon = "🔴",
 		state_label = "等待输入",
 		variant = "danger",
 		hint = "点击跳转到对应会话窗格",
 	},
 	working = {
-		icon = "🔵",
 		state_label = "进行中",
 		variant = "default",
 		hint = "点击跳转到对应会话窗格",
 	},
 	idle = {
-		icon = "🟢",
 		state_label = "已完成",
 		variant = "default",
 		hint = "点击跳转查看结果",
 	},
 	exited = {
-		icon = "⚪",
 		state_label = "已退出",
 		variant = "quiet",
 		hint = "点击重新打开 Agent 会话",
@@ -50,7 +45,6 @@ local SESSION_ROW_SPECS: { [string]: SessionRowStyleSpec } = {
 }
 
 local DEFAULT_SESSION_ROW_SPEC: SessionRowStyleSpec = {
-	icon = const.CHAT_EMOJI,
 	state_label = "未运行",
 	variant = "quiet",
 	hint = "点击打开或恢复该 Agent 会话",
@@ -79,30 +73,47 @@ function board_cards.compute_date_targets(today: string): DateTargets
 	}
 end
 
-function board_cards.estimate_card_weight(card: board_model.CardProjection): number
-	-- 默认态不渲染日期按钮组与快捷操作条，仅在选中时渲染，因此基础权重更轻。
-	local h = 76
-	if #card.clean_title > 30 then
-		h += 18
+-- 估算字符串在 Geist 13px 下的显示宽度单位（1 单位 ≈ 1 个全角汉字宽）：ASCII 约半宽，Emoji 约 1.5 倍宽。
+local function title_display_units(s: string): number
+	local units = 0.0
+	local i = 1
+	local n = #s
+	while i <= n do
+		local b = string.byte(s, i) or 0
+		if b < 0x80 then
+			units += 0.52
+			i += 1
+		elseif b >= 0xF0 then
+			units += 1.5
+			i += 4
+		else
+			units += 1.0
+			i += (if b >= 0xE0 then 3 else 2)
+		end
 	end
-	local meta_count = 0
-	if card.due then
-		meta_count += 1
-	end
-	if card.scheduled then
-		meta_count += 1
-	end
-	if card.delay_days > 0 then
-		meta_count += 1
-	end
-	if #card.tags > 0 then
-		meta_count += 1
-	end
-	if meta_count >= 3 then
-		h += 14
-	end
+	return units
+end
+
+function board_cards.estimate_card_weight(card: board_model.CardProjection, is_selected: boolean?): number
+	-- 与卡片 CSS（标题最多 3 行 line-clamp、6px 9px 内边距、25px 会话按钮）实测对齐的经验高度（px）。
+	-- 选中态额外展开快捷操作条、泳道行与日期按钮组，纳入权重可减少选中时瀑布流错列。
+	local title_units = title_display_units(card.id .. " " .. card.clean_title)
+	local title_lines = math.max(1, math.min(3, math.ceil(title_units / 26)))
+	local has_meta = card.due ~= nil
+		or card.scheduled ~= nil
+		or card.is_done
+		or card.delay_days >= 2
+		or card.recurrence ~= nil
+		or card.auto_start == true
+		or #card.tags > 0
+		or card.start_after_due
+	local h = if has_meta then 55 else 38
+	h += (title_lines - 1) * 16.5
 	if not card.is_done and #card.session_links > 0 then
-		h += 4 + #card.session_links * 24
+		h += #card.session_links * 30
+	end
+	if is_selected == true then
+		h += if card.is_done then 32 else 101
 	end
 	return h
 end
@@ -178,94 +189,188 @@ function board_cards.format_relative_date_span(
 	return emoji .. " +" .. tostring(diff) .. "d", style
 end
 
-local function format_card_meta_spans(ui: any, card: board_model.CardProjection, today: string): { any }
-	local spans: { any } = {}
-	local function sep()
-		if #spans > 0 then
-			table.insert(spans, ui.span(" · ", "muted"))
-		end
+local function strip_leading_emoji(label: string, emoji: string): string
+	if label:sub(1, #emoji) ~= emoji then
+		return label
+	end
+	local rest = label:sub(#emoji + 1)
+	return if rest:sub(1, 1) == " " then rest:sub(2) else rest
+end
+
+type MetaItemSpec = {
+	icon: string?,
+	tone: string?,
+	label: string,
+	span_style: string?,
+	extra_role: string?,
+	tooltip: string?,
+}
+
+local function make_meta_item(ui: any, spec: MetaItemSpec): any
+	local children: { any } = {}
+	if spec.icon ~= nil then
+		table.insert(
+			children,
+			ui.node("icon", {
+				name = spec.icon,
+				tone = spec.tone,
+				role = "board.card-meta-icon",
+			})
+		)
+	end
+	table.insert(children, ui.text({ ui.span(spec.label, spec.span_style) }))
+	local props: { [string]: any } = {
+		role = if spec.extra_role ~= nil
+			then ("board.card-meta-item " .. spec.extra_role)
+			else "board.card-meta-item",
+	}
+	if spec.tooltip ~= nil then
+		props.title = spec.tooltip
+	end
+	return ui.node("row", props, children)
+end
+
+-- 卡片元数据项行：原生单色图标 + 统一字级短文案，去除彩色 Emoji 与连续中点分隔符。
+local function build_card_meta_items(
+	ui: any,
+	card: board_model.CardProjection,
+	today: string,
+	omit_tag: string?
+): ({ any }, string?)
+	local items: { any } = {}
+	local tips: { string } = {}
+
+	local function push(spec: MetaItemSpec, tip: string)
+		table.insert(items, make_meta_item(ui, spec))
+		table.insert(tips, tip)
 	end
 
 	if card.due then
-		sep()
-		local label, style = board_cards.format_relative_date_span(
+		local label, span_style = board_cards.format_relative_date_span(
 			"due",
 			card.due,
 			today,
 			card.is_done,
 			card.overdue_days
 		)
-		table.insert(spans, ui.span(label, style))
+		local tier = select(1, resolve_date_tier("due", card.due, today, card.is_done, card.overdue_days))
+		push({
+			icon = "clock",
+			tone = tier,
+			label = strip_leading_emoji(label, const.DUE_EMOJI),
+			span_style = span_style,
+		}, "截止：" .. label)
 	end
 
 	if card.scheduled then
-		sep()
-		local label, style = board_cards.format_relative_date_span(
+		local label, span_style = board_cards.format_relative_date_span(
 			"sched",
 			card.scheduled,
 			today,
 			card.is_done,
 			card.sched_overdue_days
 		)
-		table.insert(spans, ui.span(label, style))
+		local tier = select(1, resolve_date_tier("sched", card.scheduled, today, card.is_done, card.sched_overdue_days))
+		push({
+			icon = "timer",
+			tone = tier,
+			label = strip_leading_emoji(label, const.SCHEDULED_EMOJI),
+			span_style = span_style,
+		}, "计划：" .. label)
 	end
 
 	if card.is_done and card.completed ~= nil and card.completed ~= "" then
-		sep()
-		table.insert(spans, ui.span(const.DONE_EMOJI .. " " .. card.completed, "muted"))
+		push({
+			icon = "check",
+			tone = "muted",
+			label = card.completed,
+			span_style = "muted",
+		}, "完成日期：" .. card.completed)
 	end
 
 	if card.start_after_due and not card.is_done then
-		sep()
-		table.insert(spans, ui.span("⚠ 开始晚于截止", "strong error"))
+		push({
+			icon = "warn",
+			tone = "error",
+			label = "开始晚于截止",
+			span_style = "strong error",
+		}, "开始日期晚于截止日期，请检查排期")
 	end
 
 	if card.delay_days >= 2 and not card.is_done then
-		sep()
-		table.insert(spans, ui.span("停留 " .. tostring(card.delay_days) .. "d", "muted"))
+		push({
+			icon = "history",
+			tone = "muted",
+			label = "停留 " .. tostring(card.delay_days) .. "d",
+			span_style = "muted",
+		}, "任务已在当前泳道停留 " .. tostring(card.delay_days) .. " 天")
 	end
 
 	if card.recurrence ~= nil and card.recurrence ~= "" then
 		local short_rec, is_supported = task_format.format_recurrence_short(card.recurrence)
 		if short_rec ~= nil then
-			sep()
-			table.insert(
-				spans,
-				ui.span(
-					const.RECURRENCE_EMOJI .. " " .. short_rec,
-					if is_supported and not card.is_done then "accent" else "muted"
-				)
-			)
+			local tone = if is_supported and not card.is_done then "accent" else "muted"
+			push({
+				icon = "repeat",
+				tone = tone,
+				label = short_rec,
+				span_style = tone,
+			}, "周期规则：" .. card.recurrence)
 		end
 	end
 
 	if card.auto_start == true then
-		sep()
-		local auto_label = if card.auto_start_time ~= nil and card.auto_start_time ~= ""
-			then (const.AUTO_START_EMOJI .. " " .. card.auto_start_time)
-			else const.AUTO_START_EMOJI
-		table.insert(spans, ui.span(auto_label, if card.is_done then "muted" else "warning"))
+		local has_time = card.auto_start_time ~= nil and card.auto_start_time ~= ""
+		local auto_label = if has_time then (card.auto_start_time :: string) else "自动启动"
+		local tone = if card.is_done then "muted" else "warning"
+		push({
+			icon = "bolt",
+			tone = tone,
+			label = auto_label,
+			span_style = tone,
+		}, "自动派发 ⚡" .. (if has_time then (" " .. auto_label) else ""))
 	end
 
 	if task_format.normalize_on_completion(card.on_completion) == "delete" then
-		sep()
-		table.insert(
-			spans,
-			ui.span(const.ON_COMPLETION_EMOJI .. " delete", if card.is_done then "muted" else "strong warning")
-		)
+		local tone = if card.is_done then "muted" else "warning"
+		push({
+			icon = "trash",
+			tone = tone,
+			label = "完成后删除",
+			span_style = tone,
+			tooltip = "🏁 delete：完成收口后自动从 Markdown 源文档删除该任务",
+		}, "完成动作：🏁 delete（完成后删除源任务）")
 	end
 
 	if #card.tags > 0 then
-		sep()
-		local shown = math.min(2, #card.tags)
-		local tparts: { string } = {}
-		for i = 1, shown do
-			table.insert(tparts, "#" .. card.tags[i])
+		local omit_key = ""
+		if type(omit_tag) == "string" and omit_tag ~= "" then
+			local clean_omit = text.clean_tag_name(omit_tag) or omit_tag
+			omit_key = clean_omit:lower()
 		end
-		table.insert(spans, ui.span(table.concat(tparts, " "), "muted"))
+		local tparts: { string } = {}
+		local all_parts: { string } = {}
+		for _, raw_tag in ipairs(card.tags) do
+			local clean = text.clean_tag_name(raw_tag) or raw_tag
+			if clean:lower() ~= omit_key then
+				table.insert(all_parts, "#" .. clean)
+				if #tparts < 2 then
+					table.insert(tparts, "#" .. clean)
+				end
+			end
+		end
+		if #tparts > 0 then
+			local all_text = table.concat(all_parts, " ")
+			push({
+				label = table.concat(tparts, " "),
+				span_style = "muted",
+				extra_role = "board.card-meta-tags",
+				tooltip = all_text,
+			}, all_text)
+		end
 	end
 
-	return spans
+	return items, if #tips > 0 then table.concat(tips, " · ") else nil
 end
 
 export type SessionRowButtonOptions = {
@@ -288,11 +393,9 @@ function board_cards.build_session_row_button(
 	local trimmed_title = text.trim(link.title)
 	local display_name = if trimmed_title ~= "" then trimmed_title else link.session_id:sub(1, 8)
 	local has_branch = type(link.worktree_branch) == "string" and link.worktree_branch ~= ""
-	local branch_suffix = if has_branch
-		then (" " .. const.BRANCH_EMOJI .. " " .. (link.worktree_branch :: string))
-		else ""
+	local branch_suffix = if has_branch then (" · " .. (link.worktree_branch :: string)) else ""
 	local is_disabled = opts ~= nil and opts.disabled == true
-	local label = spec.icon .. " " .. display_name .. branch_suffix .. (if is_disabled then "" else " ↗")
+	local label = display_name .. branch_suffix
 
 	local tooltip_parts: { string } = {
 		spec.state_label,
@@ -307,8 +410,14 @@ function board_cards.build_session_row_button(
 		.. ")"
 		.. (if is_disabled then "" else (" — " .. spec.hint))
 
+	local btn_icon = if rt_state == "waiting_input"
+		then "bell"
+		elseif rt_state == "working" then "activity"
+		elseif rt_state == "idle" then "check"
+		else "message"
 	local btn_props: { [string]: any } = {
 		key = if opts ~= nil and opts.key ~= nil then opts.key else ("agent-jump-" .. tostring(idx)),
+		icon = btn_icon,
 		size = "sm",
 		variant = spec.variant,
 		title = tooltip,
@@ -440,9 +549,7 @@ local function build_date_button_group(
 	local current_val = if is_due then card.due else card.scheduled
 	local act_prefix = if is_due then "set-due=" else "sched-only="
 	local kind_name = if is_due then "截止日期" else "计划日期"
-	local label_text = if is_due
-		then (const.DUE_EMOJI .. " 截止")
-		else (const.SCHEDULED_EMOJI .. " 计划")
+	local label_text = if is_due then "截止" else "计划"
 
 	local overdue_days = if is_due then card.overdue_days else card.sched_overdue_days
 	local is_overdue = overdue_days > 0
@@ -539,7 +646,8 @@ function board_cards.build_card_row(
 	motion_scope: string,
 	allow_drop_card: boolean,
 	drop_action_name: string?,
-	starting_session: boolean?
+	starting_session: boolean?,
+	omit_tag: string?
 ): any
 	local is_sel = (selected_id == card.id_key)
 	local title_spans: { any } = {}
@@ -557,6 +665,7 @@ function board_cards.build_card_row(
 			board_cards.with_props(ui.text(title_spans), {
 				key = "card-title-text",
 				role = if card.is_done then "board.card-title-text board.card-done-title" else "board.card-title-text",
+				title = card.clean_title,
 			}),
 			ui.button("", {
 				key = "card-edit-task",
@@ -571,9 +680,16 @@ function board_cards.build_card_row(
 		{ key = "card-title-row", role = "board.card-title-row" }
 	)
 	local lines: { any } = { title_row }
-	local meta_spans = format_card_meta_spans(ui, card, targets.today)
-	if #meta_spans > 0 then
-		table.insert(lines, board_cards.with_props(ui.text(meta_spans), { key = "card-meta-text" }))
+	local meta_items, meta_tooltip = build_card_meta_items(ui, card, targets.today, omit_tag)
+	if #meta_items > 0 then
+		table.insert(
+			lines,
+			ui.node("row", {
+				key = "card-meta-text",
+				role = "board.card-meta",
+				title = meta_tooltip,
+			}, meta_items)
+		)
 	end
 
 	local head_node = ui.node("col", {

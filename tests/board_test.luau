@@ -749,7 +749,8 @@ test("config gate empty states: missing board.json, missing scan_paths, missing 
 		assert(modal_node ~= nil, "missing_config renders modal-config-editor directly in layer")
 		local txt = tree_text(modal_node)
 		assert(txt:find("项目配置", 1, true) ~= nil, "config overlay heading")
-		assert(txt:find(".tern/board.json", 1, true) ~= nil, "config overlay mentions .tern/board.json")
+		local meta_txt = if type(modal_node.p) == "table" and type(modal_node.p.meta) == "string" then modal_node.p.meta else ""
+		assert((txt .. " " .. meta_txt):find(".tern/board.json", 1, true) ~= nil, "config overlay mentions .tern/board.json")
 		assert(txt:find("scan_paths", 1, true) ~= nil, "config overlay renders scan_paths field")
 		assert(txt:find("inbox_path", 1, true) ~= nil, "config overlay renders inbox_path field")
 		assert(find_node(modal_node, "cfg-save") ~= nil, "save button present")

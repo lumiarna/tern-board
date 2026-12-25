@@ -380,15 +380,20 @@ end
 function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 	local is_locked = (state.locked == true)
 	local is_cleaning = (state.clean_done_cleaning == true)
-	local body_nodes: { any } = {
-		with_props(
-			ui.row({
-				ui.text({ ui.span("项目配置", "strong") }),
-				ui.text({ ui.span(state.config_path, "muted") }),
-			}),
-			{ key = "cfg-header", role = "board.cfg-header" }
-		),
-	}
+	local body_nodes: { any } = {}
+	if not is_locked then
+		table.insert(
+			body_nodes,
+			ui.button("", {
+				key = "cfg-close-x",
+				icon = "x",
+				size = "sm",
+				variant = "quiet",
+				title = "关闭配置",
+				actions = { click = "config-close" },
+			})
+		)
+	end
 
 	if state.status == "corrupt" then
 		local corrupt_nodes: { any } = {
@@ -491,8 +496,10 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 		table.insert(body_nodes, ui.text({ ui.span("保存失败：" .. state.save_error, "error") }))
 	end
 
-	-- 底部确认栏或常规操作栏
+	-- 底部确认栏或常规操作栏（通过 overlay.foot 引用固定在原生底栏，不随表单滚动）
+	local foot_key = "cfg-footer-actions"
 	if state.close_confirm then
+		foot_key = "cfg-footer-close-confirm"
 		table.insert(
 			body_nodes,
 			with_props(
@@ -500,13 +507,13 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 					ui.text({ ui.span("存在未保存修改，确定放弃并关闭吗？", "warning") }),
 					ui.button("继续编辑", {
 						key = "cfg-close-cancel",
-						size = "sm",
+						size = "md",
 						variant = "default",
 						actions = { click = "config-cancel-close" },
 					}),
 					ui.button("放弃并关闭", {
 						key = "cfg-close-discard",
-						size = "sm",
+						size = "md",
 						variant = "danger",
 						actions = { click = "config-discard-close" },
 					}),
@@ -515,6 +522,7 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 			)
 		)
 	elseif state.overwrite_confirm then
+		foot_key = "cfg-footer-overwrite-confirm"
 		table.insert(
 			body_nodes,
 			with_props(
@@ -522,13 +530,13 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 					ui.text({ ui.span("将覆盖损坏的原 .tern/board.json 文件，确认重建？", "error") }),
 					ui.button("取消", {
 						key = "cfg-overwrite-cancel",
-						size = "sm",
+						size = "md",
 						variant = "default",
 						actions = { click = "config-cancel-overwrite" },
 					}),
 					ui.button("确认覆盖重建", {
 						key = "cfg-overwrite-confirm",
-						size = "sm",
+						size = "md",
 						variant = "danger",
 						disabled = state.saving,
 						actions = { click = "config-confirm-overwrite" },
@@ -562,7 +570,7 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 				ui.button("重新检查配置", {
 					key = "cfg-recheck",
 					icon = "refresh",
-					size = "sm",
+					size = "md",
 					variant = "default",
 					disabled = state.saving or is_cleaning,
 					actions = { click = "sync-project" },
@@ -573,7 +581,7 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 				footer_buttons,
 				ui.button("取消", {
 					key = "cfg-cancel",
-					size = "sm",
+					size = "md",
 					variant = "default",
 					disabled = state.saving or is_cleaning,
 					actions = { click = "config-close" },
@@ -584,7 +592,7 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 			footer_buttons,
 			ui.button(save_label, {
 				key = "cfg-save",
-				size = "sm",
+				size = "md",
 				variant = save_variant,
 				disabled = state.saving or is_cleaning,
 				actions = { click = save_act },
@@ -596,14 +604,21 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 		)
 	end
 
-	return ui.node("overlay", {
+	local overlay_props: { [string]: any } = {
 		key = "modal-config-editor",
 		role = "board.modal-config-editor",
 		anchor = "center",
 		size = "lg",
 		modal = true,
+		head = "项目配置",
+		meta = state.config_path,
+		foot = "layer.modal-config-editor." .. foot_key,
 		actions = { outside = "config-close" },
-	}, body_nodes)
+	}
+	if not is_locked then
+		overlay_props["end"] = "layer.modal-config-editor.cfg-close-x"
+	end
+	return ui.node("overlay", overlay_props, body_nodes)
 end
 
 return M

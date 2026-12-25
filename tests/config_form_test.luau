@@ -103,6 +103,9 @@ local function collect_texts(node: any, out: { string }?)
 	if type(node.props) == "table" and type(node.props.label) == "string" then
 		table.insert(buf, node.props.label)
 	end
+	if type(node.props) == "table" and type(node.props.head) == "string" then
+		table.insert(buf, node.props.head)
+	end
 	if type(node.children) == "table" then
 		for _, ch in ipairs(node.children) do
 			collect_texts(ch, buf)
