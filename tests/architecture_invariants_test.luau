@@ -1205,9 +1205,17 @@ test("commands.register registers exact 6 Palette commands with context-gated ta
 	current_pane = { pane = 305, kind = "agent", cwd = "/tmp/other-proj", program = "omp" }
 	equal(registered_by_id["link-task"].available(avail_cx), false, "unmatched cwd omp pane hides link-task")
 
-	-- 3) 未关联任务的本地匹配 omp 窗格：仅 link-task 可用，已关联三者不可用
+	-- 3a) 未关联任务且尚无落盘会话文件的本地匹配 omp 窗格：四条上下文命令均不可用
 	current_pane = { pane = 303, kind = "agent", cwd = "/tmp/avail-proj", program = "omp" }
 	command_env.panes.omp_agent_panes[303] = true
+	command_env.panes:set_pane_session_id(303, nil)
+	equal(registered_by_id["link-task"].available(avail_cx), false, "unlinked omp pane without session hides link-task")
+	equal(registered_by_id["edit-task"].available(avail_cx), false, "unlinked omp pane without session hides edit-task")
+	equal(registered_by_id["start-worktree"].available(avail_cx), false, "unlinked omp pane without session hides start-worktree")
+	equal(registered_by_id["complete-task"].available(avail_cx), false, "unlinked omp pane without session hides complete-task")
+
+	-- 3b) 已有落盘会话且未关联任务的本地匹配 omp 窗格：仅 link-task 可用，已关联三者不可用
+	command_env.panes:set_pane_session_id(303, "33333333-3333-3333-3333-333333333333")
 	equal(registered_by_id["link-task"].available(avail_cx), true, "unlinked matching omp pane shows link-task")
 	equal(registered_by_id["edit-task"].available(avail_cx), false, "unlinked omp pane hides edit-task")
 	equal(registered_by_id["start-worktree"].available(avail_cx), false, "unlinked omp pane hides start-worktree")
@@ -1228,6 +1236,7 @@ test("commands.register registers exact 6 Palette commands with context-gated ta
 	equal(registered_by_id["complete-task"].available(avail_cx), false, "linked done omp pane hides complete-task")
 
 	command_env.panes.omp_agent_panes[303] = nil
+	command_env.panes:set_pane_session_id(303, nil)
 	command_env.panes:set_pane_linked_task(303, nil)
 	state.projects_by_pid = prev_projects
 end)

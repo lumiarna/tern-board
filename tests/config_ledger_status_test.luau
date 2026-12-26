@@ -450,13 +450,54 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 		branch = "fix/1",
 	})
 
-	-- 未关联任务的本地 omp Agent Pane（位于任意兄弟目录 Worktree）依次输出「新建任务」「关联任务」两个按钮
+	local active_sessions = { [501] = "11111111-1111-1111-1111-111111111111" }
+
+	-- 尚无落盘活跃会话文件的本地 omp Agent Pane 隐藏「新建任务」「关联任务」按钮与 link-task 命令
+	equal(
+		status.format_status_segments(
+			{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
+			both_by_pid,
+			omp_cache,
+			nil,
+			wt_idx,
+			nil
+		),
+		nil,
+		"omp Agent Pane without persisted session file hides status segments"
+	)
+	equal(
+		status.format_status_segments(
+			{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
+			both_by_pid,
+			omp_cache,
+			nil,
+			wt_idx,
+			{}
+		),
+		nil,
+		"omp Agent Pane with empty session map hides status segments"
+	)
+	equal(
+		status.is_unlinked_agent_pane_command_available(
+			{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
+			both_by_pid,
+			omp_cache,
+			nil,
+			wt_idx,
+			{}
+		),
+		false,
+		"omp pane without persisted session file disallows link-task"
+	)
+
+	-- 已有落盘活跃会话且未关联任务的本地 omp Agent Pane（位于任意兄弟目录 Worktree）依次输出「新建任务」「关联任务」两个按钮
 	local agent_segs = status.format_status_segments(
 		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
 		both_by_pid,
 		omp_cache,
 		nil,
-		wt_idx
+		wt_idx,
+		active_sessions
 	)
 	assert(agent_segs ~= nil, "omp Agent Pane matching worktree cwd emits status segments")
 	if agent_segs then
@@ -474,10 +515,11 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 			both_by_pid,
 			omp_cache,
 			nil,
-			wt_idx
+			wt_idx,
+			active_sessions
 		),
 		true,
-		"unlinked matching omp pane allows link-task"
+		"unlinked matching omp pane with active session allows link-task"
 	)
 	equal(
 		status.is_unlinked_agent_pane_command_available(
@@ -485,7 +527,8 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 			both_by_pid,
 			omp_cache,
 			{ [501] = "A162" },
-			wt_idx
+			wt_idx,
+			active_sessions
 		),
 		false,
 		"linked omp pane disallows link-task"
@@ -496,7 +539,8 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 			both_by_pid,
 			omp_cache,
 			nil,
-			wt_idx
+			wt_idx,
+			{ [502] = "22222222-2222-2222-2222-222222222222" }
 		),
 		false,
 		"non-omp agent pane disallows link-task"
@@ -507,7 +551,8 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 			both_by_pid,
 			omp_cache,
 			nil,
-			wt_idx
+			wt_idx,
+			active_sessions
 		),
 		false,
 		"remote omp pane disallows link-task"

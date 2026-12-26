@@ -33,7 +33,7 @@ Tern 命令面板注册 6 条 `Board:` 命令（[commands.luau](../../lib/adapte
 | :--- | :--- | :--- |
 | `Board: 打开看板` | 全局 | 打开当前项目看板（未配置或无有效扫描源时弹出配置浮层） |
 | `Board: 新建任务` | 全局 | 单行输入头插写入收件箱；在未关联任务的 `omp` `Agent Pane` 执行时自动绑定 `Agent Session` 并落入 `Doing` |
-| `Board: 关联任务` | 未关联任务的 `omp` `Agent Pane` | 将当前 `omp` `Agent Session` 绑定至目标看板中归属本仓库（或尚未归属仓库）的已有未完成任务；`Backlog`/`Ready` 自动推进至 `Doing`，按需自动补标并直写 `💬` |
+| `Board: 关联任务` | 已有活跃会话且未关联任务的 `omp` `Agent Pane` | 将当前 `omp` `Agent Session` 绑定至目标看板中归属本仓库（或尚未归属仓库）的已有未完成任务；`Backlog`/`Ready` 自动推进至 `Doing`，按需自动补标并直写 `💬` |
 | `Board: 编辑任务` | 已关联任务的 `omp` `Agent Pane` | 在看板同 Block 编辑层实时编辑当前任务 |
 | `Board: 新建 Worktree` | 已关联未完成任务的 `omp` `Agent Pane` | 创建独立 Worktree 分支、迁移会话并写入 `🌿` |
 | `Board: 完成任务` | 已关联未完成任务的 `omp` `Agent Pane` | 合并清理 Worktree 分支、标记完成并直写源任务 |

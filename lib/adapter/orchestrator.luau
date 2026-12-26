@@ -648,6 +648,23 @@ local revalidate_pending = false
 local revalidate_pending_cx: WindowCx? = nil
 local revalidate_trigger_proj: string? = nil
 
+type WorkingSessionRetryState = {
+	attempts: number,
+	final_attempt: boolean,
+}
+local working_session_retries: { [number]: WorkingSessionRetryState } = {}
+
+local function clear_working_session_retry(pane_id: number)
+	working_session_retries[pane_id] = nil
+end
+
+local function mark_working_session_retry_final(pane_id: number)
+	local entry = working_session_retries[pane_id]
+	if entry ~= nil then
+		entry.final_attempt = true
+	end
+end
+
 -- 仅作废在途 1ms 定时器（如 `on_budget` paused 冷却），保留 `revalidate_pending` 与上下文待恢复后自动补跑。
 local function cancel_inflight_revalidate_timer()
 	revalidate_gen += 1
@@ -660,6 +677,7 @@ local function reset_revalidate_schedule()
 	revalidate_pending = false
 	revalidate_pending_cx = nil
 	revalidate_trigger_proj = nil
+	table.clear(working_session_retries)
 end
 
 local function current_loop_now_ms(): number
@@ -1106,6 +1124,78 @@ local function probe_if_focused_omp_pane(cx: WindowCx, pane_id: number)
 	end
 end
 
+-- 当本地匹配 omp 窗格首次进入 `working` 且尚无 `pane_session_ids[pane_id]` 时，
+-- 安排有界短延迟尾随重探（1s 间隔，最多 15 次），避免因 1s 节流或 `.jsonl` 尚未刷盘而错过整个首轮 working 期间的按钮刷新。
+local function schedule_working_session_retry(cx: WindowCx, pane_id: number)
+	local host = cmd_ports.host()
+	local panes = host.panes
+	if panes.omp_agent_panes[pane_id] ~= true or panes.pane_session_ids[pane_id] ~= nil then
+		clear_working_session_retry(pane_id)
+		return
+	end
+	local existing = working_session_retries[pane_id]
+	if existing ~= nil then
+		existing.final_attempt = false
+		return
+	end
+	local info = host.find_pane_info(cx, pane_id)
+	if
+		info == nil
+		or info.kind ~= "agent"
+		or status.is_remote_pane(info :: any)
+		or #status.match_projects_for_agent_cwd(info.cwd, state.projects_by_pid, state.worktree_index) == 0
+	then
+		return
+	end
+	local timer_fn = if active_loop_opts and active_loop_opts.timer
+		then active_loop_opts.timer
+		else host.timer()
+	if timer_fn == nil or is_timer_hook_paused() then
+		return
+	end
+
+	local entry: WorkingSessionRetryState = {
+		attempts = 0,
+		final_attempt = false,
+	}
+	working_session_retries[pane_id] = entry
+
+	local function step(tick_cx: WindowCx?)
+		if working_session_retries[pane_id] ~= entry then
+			return
+		end
+		local cur_host = cmd_ports.host()
+		local cur_panes = cur_host.panes
+		if cur_panes.omp_agent_panes[pane_id] ~= true or cur_panes.pane_session_ids[pane_id] ~= nil then
+			clear_working_session_retry(pane_id)
+			return
+		end
+		local target_cx = tick_cx or cx
+		local cur_info = cur_host.find_pane_info(target_cx, pane_id)
+		if cur_info == nil or cur_info.kind ~= "agent" or status.is_remote_pane(cur_info :: any) then
+			clear_working_session_retry(pane_id)
+			return
+		end
+
+		entry.attempts += 1
+		cmd_ports.agent().probe_agent_pane_link(target_cx, pane_id, true)
+		if working_session_retries[pane_id] ~= entry then
+			return
+		end
+		if cur_panes.pane_session_ids[pane_id] ~= nil or entry.final_attempt then
+			clear_working_session_retry(pane_id)
+			return
+		end
+		if entry.attempts < const.WORKING_SESSION_PROBE_MAX_ATTEMPTS and not is_timer_hook_paused() then
+			timer_fn(const.WORKING_SESSION_PROBE_RETRY_MS, step)
+		else
+			clear_working_session_retry(pane_id)
+		end
+	end
+
+	timer_fn(const.WORKING_SESSION_PROBE_RETRY_MS, step)
+end
+
 function orchestrator.on_focus(ev: FocusEvent, cx: WindowCx)
 	ensure_background_loops_alive(nil)
 	if not pending_drafts_reconciled then
@@ -1190,8 +1280,19 @@ function orchestrator.on_agent_state(ev: AgentStateEvent, cx: WindowCx)
 		cmd_ports.host().sync_agent_tab_colors(cx)
 	end
 	if panes.omp_agent_panes[ev.pane] == true and panes.pane_session_ids[ev.pane] == nil then
-		cmd_ports.agent().probe_agent_pane_link(cx, ev.pane)
+		local leaving_working = ev.old == "working" and ev.new ~= "working" and ev.new ~= "exited"
+		cmd_ports.agent().probe_agent_pane_link(cx, ev.pane, leaving_working)
+		if ev.new == "working" and panes.pane_session_ids[ev.pane] == nil then
+			schedule_working_session_retry(cx, ev.pane)
+		elseif ev.new == "exited" or panes.pane_session_ids[ev.pane] ~= nil then
+			clear_working_session_retry(ev.pane)
+		elseif leaving_working then
+			mark_working_session_retry_final(ev.pane)
+		else
+			clear_working_session_retry(ev.pane)
+		end
 	else
+		clear_working_session_retry(ev.pane)
 		probe_if_focused_omp_pane(cx, ev.pane)
 	end
 	get_draft_manager():on_agent_state(ev :: any, cx)
@@ -1218,13 +1319,21 @@ function orchestrator.on_agent_finished(ev: AgentFinishedEvent, cx: WindowCx)
 	end
 	local panes = cmd_ports.host().panes
 	if panes.omp_agent_panes[ev.pane] == true and panes.pane_session_ids[ev.pane] == nil then
-		cmd_ports.agent().probe_agent_pane_link(cx, ev.pane)
+		cmd_ports.agent().probe_agent_pane_link(cx, ev.pane, true)
+		if panes.pane_session_ids[ev.pane] ~= nil then
+			clear_working_session_retry(ev.pane)
+		else
+			mark_working_session_retry_final(ev.pane)
+		end
+	else
+		clear_working_session_retry(ev.pane)
 	end
 	get_draft_manager():on_agent_finished(ev :: any, cx)
 	board_bridge.publish_agent_states(cx)
 end
 
 function orchestrator.on_pane_closed(ev: PaneEvent, cx: WindowCx?)
+	clear_working_session_retry(ev.pane)
 	get_draft_manager():on_pane_closed(ev.pane)
 	cmd_ports.agent().forget_agent_pane_probe(ev.pane)
 	local panes = cmd_ports.host().panes
@@ -1694,7 +1803,8 @@ local function register_status_bar_formatter()
 				state.projects_by_pid,
 				host.panes.omp_agent_panes,
 				host.panes.linked_task_by_pane,
-				state.worktree_index
+				state.worktree_index,
+				host.panes.pane_session_ids
 			)
 		end)
 		return if ok then segs else nil

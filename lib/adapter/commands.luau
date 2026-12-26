@@ -346,7 +346,8 @@ local function available_unlinked_agent_pane(cx: WindowCx): boolean
 		state.projects_by_pid,
 		host.panes.omp_agent_panes,
 		host.panes.linked_task_by_pane,
-		state.worktree_index
+		state.worktree_index,
+		host.panes.pane_session_ids
 	)
 end
 

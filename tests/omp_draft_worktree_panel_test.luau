@@ -6881,4 +6881,265 @@ test("omp Agent Pane Link task: single/multi board, tag_sessions filtering & aut
 	end
 end)
 
+test("空 omp 窗格先进入 working 再落盘 omp_session_file 时，尾随重探自动刷新出新建/关联任务按钮", function()
+	local prev_projects_pid = state.projects_by_pid
+	local prev_projects_root = state.projects_by_root
+	local prev_omp_panes = command_env.panes.omp_agent_panes
+	local prev_live_panes = command_env.panes.live_panes
+	local prev_pane_session_ids = command_env.panes.pane_session_ids
+	local prev_linked_task_by_pane = command_env.panes.linked_task_by_pane
+	local prev_hooks = command_env.get_hooks()
+
+	local tmp_base = "/tmp/tern-board-working-probe-" .. tostring(math.floor(os.clock() * 1e6))
+	local proj_root = tmp_base .. "/repo"
+	local sess_dir = tmp_base .. "/sessions"
+	tern.fs.mkdir(proj_root)
+	tern.fs.mkdir(sess_dir)
+
+	local sid = "77777777-8888-9999-aaaa-bbbbbbbbbbbb"
+	local sess_file = sess_dir .. "/2026-12-26T21-30-00Z_" .. sid .. ".jsonl"
+
+	local now = 1000
+	local inspect_calls = 0
+	local scheduled_timers: { { ms: number, fn: (WindowCx?) -> () } } = {}
+
+	local pane_9701: any = {
+		pane = 9701,
+		tab = 71,
+		kind = "agent",
+		cwd = proj_root,
+		program = "omp",
+		title = "omp",
+	}
+	local tabs_list: { any } = {
+		{ id = 71, pane = 9701, cwd = proj_root, color = nil },
+	}
+	local fake_cx: any = {
+		agents = {
+			list = function()
+				return {
+					{ pane = 9701, command = "omp", cwd = proj_root, state = "idle" },
+				}
+			end,
+		},
+		session = {
+			focused = function()
+				return 9701
+			end,
+			pane = function(_self: any, p: number)
+				return if p == 9701 then pane_9701 else nil
+			end,
+			panes = function()
+				return { pane_9701 }
+			end,
+			tabs = function()
+				return tabs_list
+			end,
+			set_tab_color = function(_self: any, _tab_id: number, _color: string?) end,
+		},
+	}
+
+	local ok_run, run_err = pcall(function()
+		local cfg: config.BoardConfig = {
+			root = proj_root,
+			pid = "working-probe-1",
+			name = "working-probe",
+			scan_paths = { proj_root },
+			inbox_path = proj_root .. "/TASKS.md",
+			scan_interval_ms = 60000,
+			agent_cwd = proj_root,
+		}
+		local proj = state.new_project_state(cfg, tmp_base .. "/data")
+		proj.last_scan_ms = 1
+		state.projects_by_pid = { [cfg.pid] = proj }
+		state.projects_by_root = { [proj_root] = proj }
+		command_env.panes.omp_agent_panes = {}
+		command_env.panes.live_panes = {}
+		command_env.panes.pane_session_ids = {}
+		command_env.panes.linked_task_by_pane = {}
+		agent_probe.forget_agent_pane_probe(9701)
+
+		command_env.set_hooks({
+			register_or_refresh_project = function()
+				return proj, nil
+			end,
+			run_project_scan = function() end,
+			resolve_active_project = function()
+				return proj
+			end,
+			now_ms = function()
+				return now
+			end,
+			timer = function(ms: number, fn: (WindowCx?) -> ())
+				table.insert(scheduled_timers, { ms = ms, fn = fn })
+			end,
+			process_run = function(argv: { string }, _opts: any, cb: any)
+				if argv[2] == "inspect" then
+					inspect_calls += 1
+					cb({
+						status = 0,
+						stdout = tern.json.encode({
+							panes = {
+								{
+									pane = 9701,
+									omp_session_file = sess_file,
+								},
+							},
+						}),
+						stderr = "",
+						timed_out = false,
+					}, fake_cx)
+				end
+			end,
+		} :: any)
+
+		-- 1. 聚焦空 omp 窗格：omp_session_file 尚未落盘 -> 隐藏状态栏按钮与 Board: 关联任务
+		orchestrator.on_focus({ pane = 9701, tab = 71 } :: any, fake_cx)
+		equal(inspect_calls, 1, "on_focus probes empty omp pane once")
+		equal(command_env.panes.pane_session_ids[9701], nil, "no session id before file exists")
+		equal(
+			status.format_status_segments(
+				pane_9701,
+				state.projects_by_pid,
+				command_env.panes.omp_agent_panes,
+				command_env.panes.linked_task_by_pane,
+				state.worktree_index,
+				command_env.panes.pane_session_ids
+			),
+			nil,
+			"status bar hides add/link buttons before session file is persisted"
+		)
+		equal(
+			status.is_unlinked_agent_pane_command_available(
+				pane_9701,
+				state.projects_by_pid,
+				command_env.panes.omp_agent_panes,
+				command_env.panes.linked_task_by_pane,
+				state.worktree_index,
+				command_env.panes.pane_session_ids
+			),
+			false,
+			"link-task command hidden before session file is persisted"
+		)
+
+		-- 2. 200ms 后用户发送首条消息进入 working：即时探测被 1s 节流跳过，但排入尾随重探定时器
+		now = 1200
+		scheduled_timers = {}
+		orchestrator.on_agent_state({ pane = 9701, old = "idle", new = "working" } :: any, fake_cx)
+		equal(inspect_calls, 1, "immediate probe within 1s throttle is skipped")
+		equal(#scheduled_timers, 1, "working state schedules trailing retry timer")
+		equal(scheduled_timers[1].ms, const.WORKING_SESSION_PROBE_RETRY_MS, "retry interval matches WORKING_SESSION_PROBE_RETRY_MS")
+
+		-- 3. 第一次尾随重探：文件仍未落盘 -> 探测一次并继续排下一次重探，按钮保持隐藏
+		now = 2200
+		local first_retry = scheduled_timers[1].fn
+		scheduled_timers = {}
+		first_retry(fake_cx)
+		equal(inspect_calls, 2, "first trailing retry runs tern inspect")
+		equal(command_env.panes.pane_session_ids[9701], nil, "still no session id before file written")
+		equal(#scheduled_timers, 1, "schedules next retry when still missing session file")
+
+		-- 4. 会话文件落盘，下一次尾随重探立即捕获 session_id 并露出「新建任务」「关联任务」
+		tern.fs.write(sess_file, '{"type":"session","id":"' .. sid .. '"}\n')
+		now = 3200
+		local second_retry = scheduled_timers[1].fn
+		scheduled_timers = {}
+		second_retry(fake_cx)
+		equal(inspect_calls, 3, "second trailing retry observes persisted session file")
+		equal(command_env.panes.pane_session_ids[9701], sid, "pane_session_ids updated once file is on disk")
+		equal(#scheduled_timers, 0, "stops trailing retries once session id is captured")
+
+		local segs = status.format_status_segments(
+			pane_9701,
+			state.projects_by_pid,
+			command_env.panes.omp_agent_panes,
+			command_env.panes.linked_task_by_pane,
+			state.worktree_index,
+			command_env.panes.pane_session_ids
+		)
+		assert(segs ~= nil and #segs == 2, "status bar now shows 新建任务 + 关联任务")
+		equal((segs :: any)[1].text, "新建任务", "segment 1 is 新建任务")
+		equal((segs :: any)[2].text, "关联任务", "segment 2 is 关联任务")
+		equal(
+			status.is_unlinked_agent_pane_command_available(
+				pane_9701,
+				state.projects_by_pid,
+				command_env.panes.omp_agent_panes,
+				command_env.panes.linked_task_by_pane,
+				state.worktree_index,
+				command_env.panes.pane_session_ids
+			),
+			true,
+			"link-task command becomes available once session file is persisted"
+		)
+
+		-- 5. 短耗时回合（< 1s 内落盘并 working -> idle）：离开 working 时强制重探（绕过 1s 节流）并立即捕获 session_id
+		pcall(tern.fs.remove, sess_file)
+		command_env.panes:set_pane_session_id(9701, nil)
+		now = 4500
+		scheduled_timers = {}
+		orchestrator.on_agent_state({ pane = 9701, old = "idle", new = "working" } :: any, fake_cx)
+		equal(#scheduled_timers, 1, "retry scheduled on working without session file")
+		local short_turn_retry = scheduled_timers[1].fn
+		-- 200ms 后文件落盘并结束回合（< 1s 节流窗口内）
+		now = 4700
+		tern.fs.write(sess_file, '{"type":"session","id":"' .. sid .. '"}\n')
+		local calls_before_leave = inspect_calls
+		orchestrator.on_agent_state({ pane = 9701, old = "working", new = "idle" } :: any, fake_cx)
+		equal(inspect_calls, calls_before_leave + 1, "leaving working forces probe even within 1s throttle")
+		equal(command_env.panes.pane_session_ids[9701], sid, "short turn captures session id on working -> idle")
+		-- 已被清空的尾随定时器不再重复探测
+		scheduled_timers = {}
+		now = 5500
+		short_turn_retry(fake_cx)
+		equal(inspect_calls, calls_before_leave + 1, "captured session cancels pending trailing retry")
+		equal(#scheduled_timers, 0, "no further retry scheduled after capture")
+
+		-- 6. 离开 working 时文件仍未落盘 -> 保留最后一次尾随检查且不再续排；exited 立即取消
+		pcall(tern.fs.remove, sess_file)
+		command_env.panes:set_pane_session_id(9701, nil)
+		now = 7000
+		scheduled_timers = {}
+		orchestrator.on_agent_state({ pane = 9701, old = "idle", new = "working" } :: any, fake_cx)
+		equal(#scheduled_timers, 1, "retry scheduled for final-attempt test")
+		local final_retry = scheduled_timers[1].fn
+		now = 7200
+		orchestrator.on_agent_state({ pane = 9701, old = "working", new = "idle" } :: any, fake_cx)
+		local calls_after_leave = inspect_calls
+		scheduled_timers = {}
+		now = 8000
+		final_retry(fake_cx)
+		equal(inspect_calls, calls_after_leave + 1, "final trailing retry runs once after leaving working without session")
+		equal(#scheduled_timers, 0, "final trailing retry does not reschedule")
+
+		now = 9500
+		scheduled_timers = {}
+		orchestrator.on_agent_state({ pane = 9701, old = "idle", new = "working" } :: any, fake_cx)
+		equal(#scheduled_timers, 1, "retry scheduled before exited")
+		local exited_retry = scheduled_timers[1].fn
+		orchestrator.on_agent_state({ pane = 9701, old = "working", new = "exited" } :: any, fake_cx)
+		local calls_after_exit = inspect_calls
+		scheduled_timers = {}
+		now = 10500
+		exited_retry(fake_cx)
+		equal(inspect_calls, calls_after_exit, "exited immediately cancels trailing retry")
+		equal(#scheduled_timers, 0, "exited does not reschedule")
+	end)
+
+	agent_probe.forget_agent_pane_probe(9701)
+	orchestrator.on_pane_closed({ pane = 9701 } :: any, fake_cx)
+	state.projects_by_pid = prev_projects_pid
+	state.projects_by_root = prev_projects_root
+	command_env.panes.omp_agent_panes = prev_omp_panes
+	command_env.panes.live_panes = prev_live_panes
+	command_env.panes.pane_session_ids = prev_pane_session_ids
+	command_env.panes.linked_task_by_pane = prev_linked_task_by_pane
+	command_env.set_hooks(prev_hooks)
+	pcall(tern.fs.remove, tmp_base)
+
+	if not ok_run then
+		error(run_err, 0)
+	end
+end)
+
 return cases
