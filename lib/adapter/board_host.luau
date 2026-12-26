@@ -818,7 +818,7 @@ function M.create_block(): BlockDef<BlockState>
 		end,
 
 		title = function(_st: BlockState): string?
-			return "看板"
+			return "Board"
 		end,
 
 

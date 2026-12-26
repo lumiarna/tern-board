@@ -5841,7 +5841,7 @@ test("start_session_for_task and start_worktree_for_task include stripped body n
 			end,
 			pane = function(_self, id: number)
 				if id == 7000 then
-					return { pane = 7000, kind = "block", block = const.BOARD_BLOCK_KIND, cwd = root, title = "看板" }
+					return { pane = 7000, kind = "block", block = const.BOARD_BLOCK_KIND, cwd = root, title = "Board" }
 				elseif id == 7003 then
 					return { pane = 7003, kind = "agent", cwd = root, title = "omp" }
 				end
@@ -5849,7 +5849,7 @@ test("start_session_for_task and start_worktree_for_task include stripped body n
 			end,
 			panes = function()
 				return {
-					{ pane = 7000, kind = "block", block = const.BOARD_BLOCK_KIND, cwd = root, title = "看板" },
+					{ pane = 7000, kind = "block", block = const.BOARD_BLOCK_KIND, cwd = root, title = "Board" },
 					{ pane = 7003, kind = "agent", cwd = root, title = "omp" },
 				}
 			end,

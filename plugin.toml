@@ -10,7 +10,7 @@ styles = ["styles.css"]
 
 [[blocks]]
 id = "main"
-title = "看板"
+title = "Board"
 icon = "columns"
 palette = false
 

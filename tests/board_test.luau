@@ -691,10 +691,10 @@ local SAMPLE_NOTE = table.concat({
 }, "\n") .. "\n"
 
 -- ============================================================================
--- 用例 1：标题收口「看板」与 6 档优先级 / 硬截止 / 日期双视图投影
+-- 用例 1：标题收口「Board」与 6 档优先级 / 硬截止 / 日期双视图投影
 -- ============================================================================
 
-test("title is unified to 看板, 6 priority groups partition tasks, and hard deadlines stay unfiltered in date view", function()
+test("title is unified to Board, 6 priority groups partition tasks, and hard deadlines stay unfiltered in date view", function()
 	local src_map = parse_note_to_src_map(SAMPLE_NOTE)
 	local proj = board_model.project(src_map, board_model.default_layout(), {
 		today = "2026-12-18",
@@ -727,7 +727,7 @@ test("title is unified to 看板, 6 priority groups partition tasks, and hard de
 	with_host_env("/tmp/tern-org-title", SAMPLE_NOTE, { 1 }, function(h)
 		local cx = h.make_cx(1)
 		local st = h.def.init(cx, { h.dir }, nil)
-		equal(h.def.title(st), "看板", "block title is strictly 看板")
+		equal(h.def.title(st), "Board", "block title is strictly Board")
 		h.def.unmount(st, cx)
 	end)
 end)
@@ -1300,18 +1300,20 @@ test("keyboard workflow, live agent card highlight, session row click, and board
 		equal(picked_args.advance, true, "pick-session-link enables advance_to_doing")
 		equal(picked_args.unique, true, "pick-session-link enables enforce_unique_session_id")
 
-		-- 4. open_board_for_root 去重：已有标题为「看板」的同项目窗格时直接 focus，不新建 tab
+		-- 4. open_board_for_root 去重：已有同项目窗格时直接 focus，不新建 tab；
+		--    但仅有静态标题 "Board" 且无 KV/CWD 归属信息的窗格不得跨项目误命中
 		local focused_pane: number? = nil
 		local new_block_calls = 0
+		local pane_list: { any } = {
+			{ pane = 77, tab = 100, kind = "block", block = const.BOARD_BLOCK_KIND, title = "Board", cwd = cfg.root },
+		}
 		local tab_cx: any = {
 			session = {
 				focused = function() return 1 end,
 				tab_of = function() return 100 end,
 				sessions = function() return { { current = true, tabs = { 100 } } } end,
 				panes = function()
-					return {
-						{ pane = 77, tab = 100, kind = "block", block = const.BOARD_BLOCK_KIND, title = "看板", cwd = cfg.root },
-					}
+					return pane_list
 				end,
 			},
 			layout = {
@@ -1326,8 +1328,16 @@ test("keyboard workflow, live agent card highlight, session row click, and board
 			toast = function() end,
 		}
 		board_bridge.open_board_for_root(tab_cx, cfg.root, nil)
-		equal(focused_pane, 77, "open_board_for_root focused existing 看板 pane")
+		equal(focused_pane, 77, "open_board_for_root focused existing Board pane")
 		equal(new_block_calls, 0, "open_board_for_root did not spawn duplicate tab")
+
+		focused_pane = nil
+		pane_list = {
+			{ pane = 78, tab = 100, kind = "block", block = const.BOARD_BLOCK_KIND, title = "Board", cwd = "" },
+		}
+		board_bridge.open_board_for_root(tab_cx, cfg.root, nil)
+		equal(focused_pane, nil, "open_board_for_root does not falsely focus unattributed Board pane")
+		equal(new_block_calls, 1, "open_board_for_root opens a new tab when existing Board pane lacks KV/CWD")
 
 		board_bridge.set_project_sync_handler(nil)
 	end)

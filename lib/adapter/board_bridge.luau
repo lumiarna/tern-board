@@ -252,7 +252,7 @@ local function collect_current_session_tabs(cx: WindowCx): { [number]: boolean }
 	return nil
 end
 
-local function find_existing_board_pane(cx: WindowCx, project_pid: string, project_root: string, project_name: string): number?
+local function find_existing_board_pane(cx: WindowCx, project_pid: string, project_root: string): number?
 	local ok_panes, panes = pcall(function()
 		return cx.session:panes()
 	end)
@@ -265,18 +265,10 @@ local function find_existing_board_pane(cx: WindowCx, project_pid: string, proje
 	for _, p in ipairs(panes) do
 		if
 			type(p) == "table"
-			and status.is_board_pane(p :: any)
 			and (session_tabs == nil or (p.tab ~= nil and session_tabs[p.tab] == true))
+			and status.is_project_board_pane(p :: any, project_pid, project_root, pane_pids)
 		then
-			local has_kv_or_cwd = (pane_pids ~= nil and pane_pids[tostring(p.pane)] ~= nil)
-				or (type(p.cwd) == "string" and text.trim(p.cwd) ~= "")
-			local matched = if has_kv_or_cwd
-				then status.is_project_board_pane(p :: any, project_pid, project_root, pane_pids)
-				elseif type(p.title) == "string" then (p.title == "看板")
-				else true
-			if matched then
-				return p.pane
-			end
+			return p.pane
 		end
 	end
 	return nil
@@ -286,8 +278,7 @@ function board_bridge.open_board_for_root(
 	cx: WindowCx,
 	root: string,
 	initial_cmd: { op: string, id_key: string }?,
-	pid_override: string?,
-	name_override: string?
+	pid_override: string?
 )
 	local norm_root = path_util.normalize(root)
 	local existing_proj = state.projects_by_root[norm_root]
@@ -295,12 +286,8 @@ function board_bridge.open_board_for_root(
 		then pid_override
 		elseif existing_proj ~= nil then existing_proj.cfg.pid
 		else path_util.compute_pid(norm_root)
-	local name = if type(name_override) == "string" and name_override ~= ""
-		then name_override
-		elseif existing_proj ~= nil then existing_proj.cfg.name
-		else path_util.basename(norm_root)
 	board_bridge.publish_agent_states(cx)
-	local existing = find_existing_board_pane(cx, pid, norm_root, name)
+	local existing = find_existing_board_pane(cx, pid, norm_root)
 	if existing ~= nil then
 		cx.layout:focus(existing)
 		if initial_cmd ~= nil then
@@ -323,7 +310,7 @@ function board_bridge.open_board_in_tab(
 	proj: state.ProjectState,
 	initial_cmd: { op: string, id_key: string }?
 )
-	board_bridge.open_board_for_root(cx, proj.cfg.root, initial_cmd, proj.cfg.pid, proj.cfg.name)
+	board_bridge.open_board_for_root(cx, proj.cfg.root, initial_cmd, proj.cfg.pid)
 end
 
 -- ============================================================================

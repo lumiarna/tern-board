@@ -188,7 +188,7 @@ test("open focuses existing board.main pane in current session without opening d
 
 	local panes = {
 		{ pane = 1, tab = 1, kind = "terminal", cwd = root },
-		{ pane = 2, tab = 2, kind = "block", block = const.BOARD_BLOCK_KIND, cwd = root, title = "看板" },
+		{ pane = 2, tab = 2, kind = "block", block = const.BOARD_BLOCK_KIND, cwd = root, title = "Board" },
 		{ pane = 3, tab = 2, kind = "terminal", cwd = root },
 	}
 	local cx, calls = make_cx(panes, 1)
@@ -224,7 +224,7 @@ test("open ignores board.main in another session and opens a new tab in current 
 
 	local panes = {
 		{ pane = 1, tab = 1, kind = "terminal", cwd = root },
-		{ pane = 2, tab = 20, kind = "block", block = const.BOARD_BLOCK_KIND, cwd = root, title = "看板" },
+		{ pane = 2, tab = 20, kind = "block", block = const.BOARD_BLOCK_KIND, cwd = root, title = "Board" },
 	}
 	local sessions = {
 		{ id = 1, name = "current", current = true, locked = false, tabs = { 1 } },
