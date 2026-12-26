@@ -8,7 +8,7 @@ local path_util = require("../domain/path_util")
 local source_sync = require("./source_sync")
 local state = require("../domain/state")
 local status = require("../domain/status")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
 local text = require("../domain/text")
 local worktree_index = require("../domain/worktree_index")
 
@@ -204,7 +204,7 @@ function cmd_session.prompt_title_and_create_card(
 				lane = "Doing",
 				clean_title = final_title,
 				tags = extra_tags,
-				session_link = {
+				session_link_upsert = {
 					session_id = sid,
 					title = if clean_stitle ~= "" then clean_stitle else nil,
 					worktree_branch = wt_branch,
@@ -738,18 +738,15 @@ function cmd_session.start_session_for_card(
 		end
 		return
 	end
-	local build_start = cmd_ports.agent().build_omp_start_command
-	if build_start ~= nil then
-		local omp_cmd, model_err = build_start(prep.model)
-		if not omp_cmd then
-			cx:toast("error", "模型配置无效", model_err or "")
-			if on_done ~= nil then
-				on_done(false, cx)
-			end
-			return
+	local omp_cmd, model_err = cmd_ports.agent().build_omp_start_command(prep.model)
+	if not omp_cmd then
+		cx:toast("error", "模型配置无效", model_err or "")
+		if on_done ~= nil then
+			on_done(false, cx)
 		end
-		prep.omp_command = omp_cmd
+		return
 	end
+	prep.omp_command = omp_cmd
 	start_prepared_session(cx, prep, on_done)
 end
 
@@ -759,7 +756,7 @@ local function open_chosen_session_link(
 	id_key: string,
 	owner_id: string,
 	card_tags: { string },
-	link: task_format.SessionLink,
+	link: task_body.SessionLink,
 	target_cx: WindowCx
 )
 	local existing_pane = cmd_ports.host().panes:resolve_live_agent_pane(link.session_id, function(p: number): boolean
@@ -844,7 +841,7 @@ function cmd_session.open_session_for_card(
 	snap: cmd_ports.CardSnapshot,
 	target_session_id: string?
 )
-	local links = task_format.extract_session_links(snap.body)
+	local links = task_body.extract_session_links(snap.body)
 	if #links == 0 then
 		cx:toast("info", "该卡片未关联 Agent 会话")
 		return
@@ -883,7 +880,7 @@ function cmd_session.open_session_for_card(
 		if not choice or not pick_cx then
 			return
 		end
-		local chosen = (choice :: any).link :: task_format.SessionLink?
+		local chosen = (choice :: any).link :: task_body.SessionLink?
 		if chosen then
 			open_chosen_session_link(proj, id_key, snap.card_id, snap.tags, chosen, pick_cx)
 		end

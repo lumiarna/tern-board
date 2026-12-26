@@ -71,7 +71,7 @@ local function normalize_priority_value(raw: any): (string?, boolean)
 end
 
 function board_ai.priority_short_badge(p: string?): (string, string)
-	local def = board_model.priority_group_def(p)
+	local def = board_model.priority_group_def(board_model.priority_to_group_id(p)) :: board_model.PriorityGroupDef
 	return def.short_label, def.tone
 end
 

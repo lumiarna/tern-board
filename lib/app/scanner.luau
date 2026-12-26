@@ -7,7 +7,7 @@ local const = require("../domain/const")
 local path_util = require("../domain/path_util")
 local source_sync = require("./source_sync")
 local state = require("../domain/state")
-local task_format = require("../domain/task_format")
+local task_writeback = require("../domain/task_writeback")
 
 local scanner = {}
 
@@ -23,7 +23,7 @@ type WalkState = {
 	seen_dirs: { [string]: boolean },
 	seen_files: { [string]: boolean },
 	scanned_files: { [string]: boolean },
-	collected_tasks: { task_format.SourceTask },
+	collected_tasks: { task_writeback.SourceTask },
 	dir_count: number,
 	file_count: number,
 	truncated: boolean,
@@ -365,7 +365,7 @@ local function scan_next_markdown_file(
 		end
 		return
 	end
-	local parsed = task_format.parse_source_tasks(
+	local parsed = task_writeback.parse_source_tasks(
 		content,
 		fpath,
 		walk.proj.cfg.default_tag_key,

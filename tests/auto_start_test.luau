@@ -13,7 +13,7 @@ local source_sync = require("../lib/app/source_sync")
 local state = require("../lib/domain/state")
 local status = require("../lib/domain/status")
 local sync_client = require("../lib/adapter/sync_client")
-local task_format = require("../lib/domain/task_format")
+local task_writeback = require("../lib/domain/task_writeback")
 
 local cases = 0
 local function equal(actual: any, expected: any, label: string)
@@ -41,14 +41,14 @@ local function make_source_task(
 	raw_text: string,
 	body: string?,
 	line_no: number?
-): task_format.SourceTask
+): task_writeback.SourceTask
 	local lines: { string } = { "- [" .. checkbox .. "] " .. raw_text }
 	if body and body ~= "" then
 		for _, bl in ipairs(string.split(body, "\n")) do
 			table.insert(lines, "    " .. bl)
 		end
 	end
-	local parsed = task_format.parse_source_tasks(table.concat(lines, "\n") .. "\n", "/tmp/test/tasks.md", nil, nil)
+	local parsed = task_writeback.parse_source_tasks(table.concat(lines, "\n") .. "\n", "/tmp/test/tasks.md", nil, nil)
 	assert(#parsed == 1, "expected 1 parsed SourceTask, got " .. tostring(#parsed))
 	local st = parsed[1]
 	if line_no ~= nil then
@@ -95,7 +95,7 @@ local function make_temp_project(
 	proj.has_scanned = true
 	proj.scan_incomplete = false
 
-	local src_tasks = task_format.parse_source_tasks(source_content, src_path, nil, nil)
+	local src_tasks = task_writeback.parse_source_tasks(source_content, src_path, nil, nil)
 	for _, st in ipairs(src_tasks) do
 		if st.id_status == "valid" and st.id_key then
 			proj.src_map[st.id_key] = st
@@ -679,7 +679,7 @@ test("launch failure keeps original lane, suppresses repeat toasts, and retries 
 	should_fail = false
 	local updated_md = "- [ ] 失败重试测试 v2 ⚡ 🆔 E1\n"
 	tern.fs.write(src_path, updated_md)
-	local parsed = task_format.parse_source_tasks(updated_md, src_path, nil, nil)
+	local parsed = task_writeback.parse_source_tasks(updated_md, src_path, nil, nil)
 	proj.src_map["e1"] = parsed[1]
 
 	cmd_auto_start.scan_and_enqueue(proj, nil, fake_cx, "2026-12-19")
@@ -1263,7 +1263,7 @@ test("auto-start includes stripped body notes, condenses toast to single line, a
 	local fail_md = "- [ ] 正文失败抑制 ⚡ ⏳ 2026-12-21 🆔 AB3\n    初始正文\n"
 	tern.fs.write(src_path, fail_md)
 	proj.src_map = {}
-	local parsed = task_format.parse_source_tasks(fail_md, src_path, nil, nil)
+	local parsed = task_writeback.parse_source_tasks(fail_md, src_path, nil, nil)
 	proj.src_map["ab3"] = parsed[1]
 
 	should_fail_ab1 = true
@@ -1449,7 +1449,6 @@ test("R-01: authoritative nil get_card_detail (ok == true) evicts stale src_map 
 	local simulate_rpc_mode: "authoritative_deleted" | "transport_err" = "transport_err"
 	command_env.set_app_ports({
 		collect_linked_session_ids = prev_ports.collect_linked_session_ids,
-		mutate_card = prev_ports.mutate_card,
 		mutate_card_async = prev_ports.mutate_card_async,
 		build_omp_start_command = prev_ports.build_omp_start_command,
 		kv_get = function(k: string)

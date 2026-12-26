@@ -4,7 +4,9 @@
 
 local const = require("./const")
 local path_util = require("./path_util")
-local task_format = require("./task_format")
+local task_body = require("./task_body")
+local task_sanitize = require("./task_sanitize")
+local task_writeback = require("./task_writeback")
 local text = require("./text")
 
 local reconcile_duplicates = {}
@@ -66,7 +68,7 @@ export type PrimaryCandidate = {
 type ActiveTaskItem = {
 	id_key: string,
 	id: string,
-	src: task_format.SourceTask,
+	src: task_writeback.SourceTask,
 	path: string,
 	source_path: string,
 	line: number,
@@ -110,12 +112,12 @@ function reconcile_duplicates.strip_body_meta_lines(body: string): string
 		if trimmed ~= "" then
 			local is_meta = false
 			if has_chat and string.find(trimmed, const.CHAT_EMOJI, 1, true) ~= nil then
-				if task_format.parse_session_link_line(trimmed) ~= nil then
+				if task_body.parse_session_link_line(trimmed) ~= nil then
 					is_meta = true
 				end
 			end
 			if not is_meta and has_branch and string.find(trimmed, const.BRANCH_EMOJI, 1, true) ~= nil then
-				if task_format.is_standalone_branch_line(trimmed) then
+				if task_body.is_standalone_branch_line(trimmed) then
 					is_meta = true
 				end
 			end
@@ -211,13 +213,13 @@ end
 local function append_distinct_plain_body_lines(base_body: string, from_body: string): string
 	local existing_plain = reconcile_duplicates.strip_body_meta_lines(base_body)
 	local existing_set: { [string]: boolean } = {}
-	for _, line in ipairs(task_format.split_body(existing_plain)) do
+	for _, line in ipairs(task_body.split_body(existing_plain)) do
 		if line ~= "" then
 			existing_set[line] = true
 		end
 	end
 	local extra_lines: { string } = {}
-	for _, line in ipairs(task_format.split_body(reconcile_duplicates.strip_body_meta_lines(from_body))) do
+	for _, line in ipairs(task_body.split_body(reconcile_duplicates.strip_body_meta_lines(from_body))) do
 		if line ~= "" and not existing_set[line] then
 			existing_set[line] = true
 			table.insert(extra_lines, line)
@@ -237,8 +239,8 @@ function reconcile_duplicates.merge_duplicate_body_into_primary(
 	dup_body: string,
 	append_plain: boolean
 ): string
-	local merged = task_format.merge_missing_session_links(primary_body, dup_body)
-	merged = task_format.merge_missing_worktree_branches(merged, dup_body)
+	local merged = task_body.merge_missing_session_links(primary_body, dup_body)
+	merged = task_body.merge_missing_worktree_branches(merged, dup_body)
 	if append_plain then
 		merged = append_distinct_plain_body_lines(merged, dup_body)
 	end
@@ -246,19 +248,19 @@ function reconcile_duplicates.merge_duplicate_body_into_primary(
 end
 
 function reconcile_duplicates.is_source_task_exact_duplicate(
-	primary: task_format.SourceTask,
-	candidate: task_format.SourceTask
+	primary: task_writeback.SourceTask,
+	candidate: task_writeback.SourceTask
 ): boolean
 	if
-		task_format.strip_id_from_raw_text(primary.raw_text)
-		~= task_format.strip_id_from_raw_text(candidate.raw_text)
+		task_sanitize.strip_id_from_raw_text(primary.raw_text)
+		~= task_sanitize.strip_id_from_raw_text(candidate.raw_text)
 	then
 		return false
 	end
 	return reconcile_duplicates.is_plain_body_compatible_for_merge_delete(primary.body, candidate.body)
 end
 
-local function source_task_to_candidate(id_key: string, st: task_format.SourceTask): PrimaryCandidate
+local function source_task_to_candidate(id_key: string, st: task_writeback.SourceTask): PrimaryCandidate
 	return {
 		id_key = id_key,
 		id = st.id,
@@ -274,7 +276,7 @@ end
 -- Class 1: 源文件重复 ID（同文件或跨文件）
 local function detect_source_duplicate_conflicts(
 	src_duplicates: { [string]: boolean },
-	src_tasks_by_key_all: { [string]: { task_format.SourceTask } },
+	src_tasks_by_key_all: { [string]: { task_writeback.SourceTask } },
 	inbox_path: string?,
 	claimed_keys: { [string]: boolean },
 	conflicts: { DuplicateConflict }
@@ -289,7 +291,7 @@ local function detect_source_duplicate_conflicts(
 	for _, k in ipairs(dup_src_keys) do
 		local tasks = src_tasks_by_key_all[k]
 		if tasks and #tasks >= 2 then
-			local sorted_tasks: { task_format.SourceTask } = {}
+			local sorted_tasks: { task_writeback.SourceTask } = {}
 			for _, st in ipairs(tasks) do
 				table.insert(sorted_tasks, st)
 			end
@@ -359,7 +361,7 @@ local function detect_source_duplicate_conflicts(
 end
 
 local function build_active_task_items(
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	claimed_keys: { [string]: boolean }
 ): { ActiveTaskItem }
 	local active_keys: { string } = {}
@@ -428,7 +430,7 @@ local function detect_session_duplicate_conflicts(
 	local session_id_order: { string } = {}
 	for _, item in ipairs(active_items) do
 		local seen_in_item: { [string]: boolean } = {}
-		for _, link in ipairs(task_format.extract_session_links(item.body)) do
+		for _, link in ipairs(task_body.extract_session_links(item.body)) do
 			local sid_key = link.session_id:lower()
 			if not seen_in_item[sid_key] then
 				seen_in_item[sid_key] = true
@@ -517,7 +519,7 @@ local function detect_content_duplicate_conflicts(
 	local content_sig_order: { string } = {}
 	for _, item in ipairs(active_items) do
 		if not claimed_keys[item.id_key] then
-			local raw_no_id = task_format.strip_id_from_raw_text(item.raw_text)
+			local raw_no_id = task_sanitize.strip_id_from_raw_text(item.raw_text)
 			local plain_body = reconcile_duplicates.strip_body_meta_lines(item.body)
 			if raw_no_id ~= "" then
 				local norm_path = path_util.normalize(item.path)
@@ -591,9 +593,9 @@ end
 
 -- 构建外部源任务的确定性重复冲突报告供用户确认后自动修复
 function reconcile_duplicates.detect_duplicate_conflicts(
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	src_duplicates: { [string]: boolean },
-	src_tasks_by_key_all: { [string]: { task_format.SourceTask } },
+	src_tasks_by_key_all: { [string]: { task_writeback.SourceTask } },
 	inbox_path: string?
 ): { DuplicateConflict }
 	local conflicts: { DuplicateConflict } = {}

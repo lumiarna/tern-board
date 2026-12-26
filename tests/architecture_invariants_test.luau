@@ -19,7 +19,7 @@ local omp = require("../lib/infra/agent/omp")
 local orchestrator = require("../lib/adapter/orchestrator")
 local pane_registry = require("../lib/infra/host/pane_registry")
 local state = require("../lib/domain/state")
-local task_format = require("../lib/domain/task_format")
+local task_writeback = require("../lib/domain/task_writeback")
 local text = require("../lib/domain/text")
 
 local cases = 0
@@ -61,7 +61,6 @@ local MODULE_LAYERS: { [string]: number } = {
 	task_sanitize = 2,
 	task_writeback = 2,
 	task_recurrence = 2,
-	task_format = 2,
 	board_model = 2,
 	board_ai = 2,
 	reconcile_duplicates = 2,
@@ -141,7 +140,6 @@ local COLA_TARGET_LAYERS: { [string]: ColaTargetSpec } = {
 	task_sanitize = { layer = "domain" },
 	task_writeback = { layer = "domain" },
 	task_recurrence = { layer = "domain" },
-	task_format = { layer = "domain" },
 	board_model = { layer = "domain" },
 	board_ai = { layer = "domain" },
 	state = { layer = "domain" },
@@ -622,7 +620,7 @@ local function extract_port_fields(src: string, port_name: string): { string }
 			end
 		end
 	end
-	error("Port type not found or unterminated in lib/app/cmd_ports.luau: " .. port_name)
+	error("Port type not found or unterminated: " .. port_name)
 end
 
 test("window.luau & host.luau line count <= 120, strict headers on all modules, and complete topological phased loader", function()
@@ -1043,6 +1041,52 @@ test("Shift Left Gate C: cmd_ports.luau FsPort/AgentPort/WorktreePort/HostPort h
 			)
 		)
 	end
+
+	-- 同样校验 Host/Infra 侧 `SyncHostPorts`、`HostInfraPorts`、`AppPorts` 零死字段
+	local extra_port_checks = {
+		{
+			file = REPO_ROOT .. "/lib/adapter/sync_host.luau",
+			port_name = "SyncHostPorts",
+			consumers = { REPO_ROOT .. "/lib/adapter/sync_host.luau" },
+		},
+		{
+			file = REPO_ROOT .. "/lib/adapter/board_host_sync.luau",
+			port_name = "HostInfraPorts",
+			consumers = {
+				REPO_ROOT .. "/lib/adapter/board_host.luau",
+				REPO_ROOT .. "/lib/adapter/board_host_sync.luau",
+				REPO_ROOT .. "/lib/adapter/board_host_drag.luau",
+				REPO_ROOT .. "/lib/adapter/board_host_edit.luau",
+				REPO_ROOT .. "/lib/adapter/board_host_config.luau",
+				REPO_ROOT .. "/lib/adapter/board_host_ai.luau",
+			},
+		},
+		{
+			file = REPO_ROOT .. "/lib/infra/host/command_env.luau",
+			port_name = "AppPorts",
+			consumers = {
+				REPO_ROOT .. "/lib/infra/host/command_env.luau",
+				REPO_ROOT .. "/lib/infra/agent/agent_probe.luau",
+			},
+		},
+	}
+	for _, chk in ipairs(extra_port_checks) do
+		local port_src = tern.fs.read(chk.file)
+		local fields = extract_port_fields(port_src, chk.port_name)
+		assert(#fields > 0, "Expected non-empty field list for " .. chk.port_name)
+		local chunks: { string } = {}
+		for _, cpath in ipairs(chk.consumers) do
+			table.insert(chunks, strip_comments_and_strings(tern.fs.read(cpath)))
+		end
+		local combined = " " .. table.concat(chunks, "\n ") .. " "
+		for _, field_name in ipairs(fields) do
+			local used = combined:find("[.:]" .. field_name .. "[^%w_]", 1, false) ~= nil
+			assert(
+				used,
+				string.format("Dead port field detected: %s.%s is never accessed by its consumers", chk.port_name, field_name)
+			)
+		end
+	end
 end)
 
 test("commands.register registers exact 5 Palette commands with context-gated task commands", function()
@@ -1324,7 +1368,7 @@ test("open-session switches Tern Session when focusing an already-open live pane
 	}
 	local proj = state.new_project_state(cfg, "/tmp/tern-board-opensess-data")
 	local sid = "01a1b622-67c0-7143-a8c6-5534b62d82f8"
-	local src_task: task_format.SourceTask = {
+	local src_task: task_writeback.SourceTask = {
 		path = "/tmp/vault/notes.md",
 		line = 2,
 		end_line = 3,
@@ -1344,7 +1388,7 @@ test("open-session switches Tern Session when focusing an already-open live pane
 	proj.src_map["a8"] = src_task
 	proj.last_selected_id_key = "a8"
 	command_env.panes.live_panes[sid] = 777
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -1390,7 +1434,8 @@ test("open-session switches Tern Session when focusing an already-open live pane
 		},
 		toast = function() end,
 	}
-	commands.open_session_for_task(fake_cx, proj, "a8")
+	local snap = command_env.project_card(proj, "a8", src_task, nil)
+	cmd_session.open_session_for_card(fake_cx, proj, "a8", snap)
 	equal(switched_session, 42, "switched to session 42 holding pane 777")
 	equal(focused_pane, 777, "focused live pane 777")
 	command_env.panes.live_panes[sid] = nil

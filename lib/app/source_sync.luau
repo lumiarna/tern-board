@@ -6,7 +6,6 @@
 -- 3. 建卡直写 `sync.inbox_path`（强制配置门禁 + FM-4 父目录校验）、原子完成收口（`🔁` + `🏁`）与直接删卡；
 -- 4. 聚合导出 `source_clean_done` 与 `source_conflicts` 门面。
 
-local config = require("../domain/config")
 local const = require("../domain/const")
 local id_allocator = require("../domain/id_allocator")
 local path_util = require("../domain/path_util")
@@ -14,7 +13,11 @@ local reconcile_duplicates = require("../domain/reconcile_duplicates")
 local source_clean_done = require("./source_clean_done")
 local source_conflicts = require("./source_conflicts")
 local state = require("../domain/state")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
+local task_properties = require("../domain/task_properties")
+local task_recurrence = require("../domain/task_recurrence")
+local task_sanitize = require("../domain/task_sanitize")
+local task_writeback = require("../domain/task_writeback")
 local text = require("../domain/text")
 
 local source_sync = {}
@@ -77,7 +80,7 @@ export type SourceSyncRuntime = {
 	file_exists: (path: string) -> boolean,
 	is_existing_dir: ((path: string) -> boolean)?,
 	read_file: (path: string, max_bytes: number?) -> (string?, string?),
-	write_markdown: (path: string, content: string, cx: WindowCx?) -> (boolean, string?),
+	write_markdown: (path: string, content: string) -> (boolean, string?),
 	toast: ((level: ToastLevel, title: string, detail: string, cx: WindowCx?) -> ())?,
 }
 
@@ -102,7 +105,7 @@ export type SourceSyncCallbacks = {
 }
 
 export type ScanCommitResult = {
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	source_files_updated: number,
 	invalidated: boolean?,
 	scan_incomplete: boolean?,
@@ -156,7 +159,6 @@ export type BatchCardMutation = {
 
 export type CreateCardSpec = {
 	lane: string?,
-	title: string?,
 	clean_title: string?,
 	raw_text: string?,
 	priority: string?,
@@ -165,11 +167,6 @@ export type CreateCardSpec = {
 	tags: { string }?,
 	notes: string?,
 	body: string?,
-	session_link: {
-		session_id: string,
-		title: string?,
-		worktree_branch: string?,
-	}?,
 	session_link_upsert: {
 		session_id: string,
 		title: string?,
@@ -194,7 +191,7 @@ export type MergeCardsResult = {
 	duplicate_blocked: boolean?,
 	source_label: string?,
 	target_label: string?,
-	target_card: task_format.SourceTask?,
+	target_card: task_writeback.SourceTask?,
 	err: string?,
 }
 
@@ -210,8 +207,8 @@ export type CompleteCardResult = {
 	duplicate_blocked: boolean?,
 	task_label: string?,
 	card_title: string?,
-	completed_card: task_format.SourceTask?,
-	next_card: task_format.SourceTask?,
+	completed_card: task_writeback.SourceTask?,
+	next_card: task_writeback.SourceTask?,
 	recurrence_warning: string?,
 	err: string?,
 }
@@ -253,7 +250,7 @@ function source_sync.make_default_callbacks(proj: state.ProjectState, cx: Window
 		end,
 		write_file = function(path: string, content: string): (boolean, string?)
 			if rt ~= nil then
-				return rt.write_markdown(path, content, cx)
+				return rt.write_markdown(path, content)
 			end
 			return false, "source_sync runtime not configured"
 		end,
@@ -304,7 +301,7 @@ local function is_scan_incomplete(comp: ScanCompleteness?): boolean
 	return false
 end
 
-local function copy_source_task_fields(dst: task_format.SourceTask, src: task_format.SourceTask)
+local function copy_source_task_fields(dst: task_writeback.SourceTask, src: task_writeback.SourceTask)
 	dst.path = src.path
 	dst.line = src.line
 	dst.end_line = src.end_line
@@ -356,7 +353,7 @@ local function refresh_file_in_src_map(
 			proj.src_map[k] = nil
 		end
 	end
-	local parsed = task_format.parse_source_tasks(content, source_path, tag_filter, exclude_tags)
+	local parsed = task_writeback.parse_source_tasks(content, source_path, tag_filter, exclude_tags)
 	local seen_in_file: { [string]: number } = {}
 	for _, st in ipairs(parsed) do
 		if st.id_status == "valid" and st.id_key ~= nil and st.importable and st.lane ~= nil then
@@ -378,17 +375,17 @@ end
 
 local function apply_card_body_patch(base_body: string, patch: CardMutationPatch): (string, boolean)
 	if patch.notes ~= nil then
-		local model = task_format.parse_body_metadata(base_body)
+		local model = task_body.parse_body_metadata(base_body)
 		model.notes = patch.notes:gsub("\r\n", "\n")
-		base_body = task_format.render_body_metadata(model)
+		base_body = task_body.render_body_metadata(model)
 	end
 
 	if patch.session_link_upsert then
 		local u = patch.session_link_upsert
 		if u.only_if_existing_untitled then
 			local target_key = u.session_id:lower()
-			local matched_link: task_format.SessionLink? = nil
-			for _, existing_link in ipairs(task_format.extract_session_links(base_body)) do
+			local matched_link: task_body.SessionLink? = nil
+			for _, existing_link in ipairs(task_body.extract_session_links(base_body)) do
 				if existing_link.session_id:lower() == target_key then
 					matched_link = existing_link
 					break
@@ -397,14 +394,14 @@ local function apply_card_body_patch(base_body: string, patch: CardMutationPatch
 			if matched_link == nil or matched_link.title ~= "" then
 				return base_body, true
 			end
-			base_body = task_format.append_or_update_session_link(
+			base_body = task_body.append_or_update_session_link(
 				base_body,
 				u.session_id,
 				u.title,
 				matched_link.worktree_branch or u.worktree_branch
 			)
 		else
-			base_body = task_format.append_or_update_session_link(
+			base_body = task_body.append_or_update_session_link(
 				base_body,
 				u.session_id,
 				u.title,
@@ -415,7 +412,7 @@ local function apply_card_body_patch(base_body: string, patch: CardMutationPatch
 
 	if patch.session_link_replace then
 		local r = patch.session_link_replace
-		local replaced_body, did_replace = task_format.replace_session_link_id(
+		local replaced_body, did_replace = task_body.replace_session_link_id(
 			base_body,
 			r.old_session_id,
 			r.new_session_id,
@@ -429,16 +426,16 @@ local function apply_card_body_patch(base_body: string, patch: CardMutationPatch
 	end
 
 	if patch.session_link_remove then
-		base_body, _ = task_format.remove_session_link_from_body(base_body, patch.session_link_remove)
+		base_body, _ = task_body.remove_session_link_from_body(base_body, patch.session_link_remove)
 	end
 	if patch.worktree_branch_add then
-		base_body = task_format.append_worktree_branch_to_body(base_body, patch.worktree_branch_add)
+		base_body = task_body.append_worktree_branch_to_body(base_body, patch.worktree_branch_add)
 	end
 	if patch.worktree_branch_remove then
-		base_body, _ = task_format.remove_worktree_branch_from_body(base_body, patch.worktree_branch_remove)
+		base_body, _ = task_body.remove_worktree_branch_from_body(base_body, patch.worktree_branch_remove)
 	end
 	if patch.append_missing_note then
-		base_body = task_format.append_session_missing_note(base_body)
+		base_body = task_body.append_session_missing_note(base_body)
 	end
 
 	return base_body, false
@@ -449,13 +446,13 @@ end
 -- ============================================================================
 
 local function assign_missing_source_ids(
-	raw_source_tasks: { task_format.SourceTask },
+	raw_source_tasks: { task_writeback.SourceTask },
 	used_keys: { [string]: boolean },
 	allocate_id: () -> (string?, string?, string?),
 	errors: { string },
 	cb: SourceSyncCallbacks
-): ({ [string]: { [string]: task_format.SourceTask } }, number)
-	local tasks_needing_id_by_file: { [string]: { task_format.SourceTask } } = {}
+): ({ [string]: { [string]: task_writeback.SourceTask } }, number)
+	local tasks_needing_id_by_file: { [string]: { task_writeback.SourceTask } } = {}
 	local file_order: { string } = {}
 	for _, st in ipairs(raw_source_tasks) do
 		if st.importable and st.lane ~= nil then
@@ -478,7 +475,7 @@ local function assign_missing_source_ids(
 		end
 	end
 
-	local newly_assigned_by_file: { [string]: { [string]: task_format.SourceTask } } = {}
+	local newly_assigned_by_file: { [string]: { [string]: task_writeback.SourceTask } } = {}
 	local source_files_updated = 0
 	local tag_filter = cb.default_tag_key or cb.default_tag
 
@@ -488,10 +485,10 @@ local function assign_missing_source_ids(
 		if not content then
 			table.insert(errors, "read failed for " .. fpath .. ": " .. tostring(r_err))
 		else
-			local sf = task_format.split_file(content)
-			local disk_tasks = task_format.parse_source_tasks(content, fpath, tag_filter, cb.exclude_tag_keys)
-			local disk_by_line: { [number]: task_format.SourceTask } = {}
-			local by_key: { [string]: task_format.SourceTask } = {}
+			local sf = task_writeback.split_file(content)
+			local disk_tasks = task_writeback.parse_source_tasks(content, fpath, tag_filter, cb.exclude_tag_keys)
+			local disk_by_line: { [number]: task_writeback.SourceTask } = {}
+			local by_key: { [string]: task_writeback.SourceTask } = {}
 			for _, dt in ipairs(disk_tasks) do
 				disk_by_line[dt.line] = dt
 				if dt.id_status == "valid" and dt.id_key then
@@ -500,8 +497,8 @@ local function assign_missing_source_ids(
 				end
 			end
 
-			local assignments: { task_format.IdAssignment } = {}
-			local pending_tasks: { task_format.SourceTask } = {}
+			local assignments: { task_writeback.IdAssignment } = {}
+			local pending_tasks: { task_writeback.SourceTask } = {}
 			local candidate_ids: { { id: string, key: string } } = {}
 			for _, st in ipairs(file_tasks) do
 				if st.line < 1 or st.line > #sf.lines then
@@ -538,7 +535,7 @@ local function assign_missing_source_ids(
 			end
 
 			if #assignments > 0 then
-				local new_content, applied, a_errs = task_format.append_ids_to_source_content(content, assignments)
+				local new_content, applied, a_errs = task_writeback.append_ids_to_source_content(content, assignments)
 				for idx, err_msg in pairs(a_errs) do
 					if err_msg then
 						cb.warn(
@@ -557,7 +554,7 @@ local function assign_missing_source_ids(
 					if ok_w then
 						source_files_updated += 1
 						local refreshed =
-							task_format.parse_source_tasks(new_content, fpath, tag_filter, cb.exclude_tag_keys)
+							task_writeback.parse_source_tasks(new_content, fpath, tag_filter, cb.exclude_tag_keys)
 						for _, rt in ipairs(refreshed) do
 							if rt.id_status == "valid" and rt.id_key then
 								by_key[rt.id_key] = rt
@@ -584,17 +581,17 @@ local function assign_missing_source_ids(
 end
 
 local function index_source_tasks(
-	raw_source_tasks: { task_format.SourceTask },
-	newly_assigned_by_file: { [string]: { [string]: task_format.SourceTask } },
+	raw_source_tasks: { task_writeback.SourceTask },
+	newly_assigned_by_file: { [string]: { [string]: task_writeback.SourceTask } },
 	cb: SourceSyncCallbacks
 ): (
-	{ [string]: task_format.SourceTask },
+	{ [string]: task_writeback.SourceTask },
 	{ [string]: boolean },
-	{ [string]: { task_format.SourceTask } }
+	{ [string]: { task_writeback.SourceTask } }
 )
-	local src_map: { [string]: task_format.SourceTask } = {}
+	local src_map: { [string]: task_writeback.SourceTask } = {}
 	local src_duplicates: { [string]: boolean } = {}
-	local src_tasks_by_key_all: { [string]: { task_format.SourceTask } } = {}
+	local src_tasks_by_key_all: { [string]: { task_writeback.SourceTask } } = {}
 
 	for _, st in ipairs(raw_source_tasks) do
 		local file_refreshed = newly_assigned_by_file[st.path]
@@ -654,7 +651,7 @@ end
 -- SM04 全量扫描提交入口（保留 `if scan_epoch ~= proj.epoch then` 纪元栅栏）
 function source_sync.commit_full_scan(
 	proj: state.ProjectState,
-	raw_source_tasks: { task_format.SourceTask },
+	raw_source_tasks: { task_writeback.SourceTask },
 	scan_epoch: number,
 	cx: WindowCx?,
 	custom_cb: SourceSyncCallbacks?,
@@ -802,7 +799,7 @@ local function apply_single_file_mutations(
 		return
 	end
 
-	local replacements: { [string]: task_format.SourceTaskReplacement } = {}
+	local replacements: { [string]: task_writeback.SourceTaskReplacement } = {}
 	local refresh_keys: { [string]: boolean } = {}
 	local noop_ids: { string } = {}
 	local need_file_refresh = false
@@ -812,7 +809,7 @@ local function apply_single_file_mutations(
 	for _, item in ipairs(items) do
 		local nk = item.norm_key
 		local patch = item.patch
-		local disk_task, find_err = task_format.find_task_in_content_by_id(content, nk, source_path)
+		local disk_task, find_err = task_writeback.find_task_in_content_by_id(content, nk, source_path)
 		if find_err == "duplicate_in_file" then
 			proj.duplicate_keys[nk] = true
 			proj.has_sync_conflicts = true
@@ -848,8 +845,8 @@ local function apply_single_file_mutations(
 
 			-- CAS 3: 备注正文并发冲突检测（仅对比剥离元数据后的 notes 区，外部改日期/优先级/标签不误报）
 			if not skip_noop and text_conflict == nil and patch.notes ~= nil and patch.expected_notes ~= nil then
-				local disk_meta = task_format.parse_body_metadata(disk_task.body)
-				local expected_norm = task_format.normalize_notes(patch.expected_notes)
+				local disk_meta = task_body.parse_body_metadata(disk_task.body)
+				local expected_norm = task_body.normalize_notes(patch.expected_notes)
 				if disk_meta.notes ~= expected_norm then
 					text_conflict = "并发冲突：任务备注已被外部修改，已刷新最新内容"
 				end
@@ -864,13 +861,13 @@ local function apply_single_file_mutations(
 			else
 				local orig_id = disk_task.id or item.raw_id_key
 				local prev_lane = disk_task.lane :: string
-				local new_lane = if patch.lane and task_format.is_valid_lane(patch.lane) then patch.lane else prev_lane
+				local new_lane = if patch.lane and const.is_valid_lane(patch.lane) then patch.lane else prev_lane
 				local base_raw = if patch.raw_text ~= nil then patch.raw_text else disk_task.raw_text
 				local created_patch: (string | false)? = patch.created
 				if created_patch == nil then
-					created_patch = task_format.parse_created_from_text(base_raw) or disk_task.created
+					created_patch = task_properties.parse_created_from_text(base_raw) or disk_task.created
 				end
-				local new_raw = task_format.sanitize_task_line(base_raw, {
+				local new_raw = task_sanitize.sanitize_task_line(base_raw, {
 					clean_title = patch.clean_title,
 					priority = patch.priority,
 					created = created_patch,
@@ -892,7 +889,7 @@ local function apply_single_file_mutations(
 				local new_body, body_noop = apply_card_body_patch(initial_body, patch)
 				if body_noop or (new_lane == prev_lane and new_raw == disk_task.raw_text and new_body == disk_task.body) then
 					-- 盘面已与目标一致或条件补丁跳过，刷新内存快照但不改写磁盘
-					if config.matches_sync_tag_filter(tag_filter, cb.exclude_tag_keys, disk_task.tags) then
+					if text.matches_sync_tag_filter(tag_filter, cb.exclude_tag_keys, disk_task.tags) then
 						proj.src_map[nk] = disk_task
 					end
 					table.insert(noop_ids, nk)
@@ -912,7 +909,7 @@ local function apply_single_file_mutations(
 	local latest_content = content
 	if has_replacement then
 		local updated_content, applied_map, refreshed_tasks, dup_keys =
-			task_format.replace_tasks_by_ids(content, replacements, source_path, refresh_keys)
+			task_writeback.replace_tasks_by_ids(content, replacements, source_path, refresh_keys)
 		for dk, _ in pairs(dup_keys) do
 			proj.duplicate_keys[dk] = true
 			proj.has_sync_conflicts = true
@@ -929,7 +926,7 @@ local function apply_single_file_mutations(
 					local rt = refreshed_tasks[nk]
 					if rt ~= nil then
 						local still_matches =
-							config.matches_sync_tag_filter(tag_filter, cb.exclude_tag_keys, rt.tags)
+							text.matches_sync_tag_filter(tag_filter, cb.exclude_tag_keys, rt.tags)
 						if still_matches and rt.lane ~= nil then
 							rt.importable = true
 							proj.src_map[nk] = rt
@@ -1038,7 +1035,7 @@ function source_sync.create_card(
 	spec: CreateCardSpec,
 	cx: WindowCx?,
 	custom_cb: SourceSyncCallbacks?
-): (boolean, string?, task_format.SourceTask?, boolean?)
+): (boolean, string?, task_writeback.SourceTask?, boolean?)
 	local cb = custom_cb or source_sync.make_default_callbacks(proj, cx)
 	local inbox_path = cb.inbox_path
 	if inbox_path == nil or inbox_path == "" or proj.cfg.inbox_path_error ~= nil then
@@ -1048,7 +1045,7 @@ function source_sync.create_card(
 			false
 	end
 
-	local clean_title = text.trim(spec.clean_title or spec.title or "")
+	local clean_title = text.trim(spec.clean_title or "")
 	if clean_title == "" and text.trim(spec.raw_text or "") == "" then
 		return false, "任务标题不能为空", nil, false
 	end
@@ -1070,7 +1067,7 @@ function source_sync.create_card(
 		used_keys[k:lower()] = true
 	end
 	if base_inbox ~= "" then
-		for _, et in ipairs(task_format.parse_source_tasks(base_inbox, inbox_path, nil, nil)) do
+		for _, et in ipairs(task_writeback.parse_source_tasks(base_inbox, inbox_path, nil, nil)) do
 			if et.id_status == "valid" and et.id_key ~= nil then
 				used_keys[et.id_key:lower()] = true
 			end
@@ -1083,8 +1080,8 @@ function source_sync.create_card(
 		return false, tostring(alloc_err or "分配 Task ID 失败"), nil, false
 	end
 
-	local default_lane = if spec.session_link ~= nil or spec.session_link_upsert ~= nil then "Doing" else "Backlog"
-	local target_lane = if spec.lane and task_format.is_valid_lane(spec.lane) then spec.lane else default_lane
+	local default_lane = if spec.session_link_upsert ~= nil then "Doing" else "Backlog"
+	local target_lane = if spec.lane and const.is_valid_lane(spec.lane) then spec.lane else default_lane
 	local base_raw = if spec.raw_text ~= nil and text.trim(spec.raw_text) ~= "" then spec.raw_text else clean_title
 
 	-- 自动附加 default_tag（不覆盖用户显式提供的 tags，仅在缺失匹配时补入）
@@ -1092,15 +1089,15 @@ function source_sync.create_card(
 	local tag_filter = cb.default_tag_key or cb.default_tag
 	local tag_label = cb.default_tag or cb.default_tag_key
 	if tag_filter ~= nil and tag_filter ~= "" and tag_label ~= nil and tag_label ~= "" then
-		local existing_tags = if effective_tags ~= nil then effective_tags else task_format.extract_tags(base_raw)
-		if not config.match_tag_filter(tag_filter, existing_tags) then
+		local existing_tags = if effective_tags ~= nil then effective_tags else task_properties.extract_tags(base_raw)
+		if not text.match_tag_filter(tag_filter, existing_tags) then
 			local merged_tags = table.clone(existing_tags)
 			table.insert(merged_tags, (tag_label:gsub("^#", "")))
 			effective_tags = merged_tags
 		end
 	end
 
-	local final_raw = task_format.sanitize_task_line(base_raw, {
+	local final_raw = task_sanitize.sanitize_task_line(base_raw, {
 		clean_title = if spec.raw_text ~= nil then nil else clean_title,
 		priority = spec.priority,
 		created = cb.today(),
@@ -1115,11 +1112,11 @@ function source_sync.create_card(
 	local body = spec.body or ""
 	body = apply_card_body_patch(body, {
 		notes = spec.notes,
-		session_link_upsert = spec.session_link_upsert or spec.session_link,
+		session_link_upsert = spec.session_link_upsert,
 		worktree_branch_add = spec.worktree_branch_add,
 	})
 
-	local updated_inbox, prefix_text = task_format.prepend_tasks_to_file(base_inbox, {
+	local updated_inbox, prefix_text = task_writeback.prepend_tasks_to_file(base_inbox, {
 		{
 			lane = target_lane,
 			raw_text = final_raw,
@@ -1133,13 +1130,13 @@ function source_sync.create_card(
 		return false, "写入收件箱失败 " .. inbox_path .. ": " .. tostring(w_err), nil, false
 	end
 
-	local parsed = task_format.parse_source_tasks(
+	local parsed = task_writeback.parse_source_tasks(
 		prefix_text or updated_inbox,
 		inbox_path,
 		tag_filter,
 		cb.exclude_tag_keys
 	)
-	local created_task: task_format.SourceTask? = nil
+	local created_task: task_writeback.SourceTask? = nil
 	for _, st in ipairs(parsed) do
 		if st.id_status == "valid" and st.id_key == new_key then
 			created_task = st
@@ -1198,7 +1195,7 @@ function source_sync.delete_card(
 		return { ok = false, task_label = task_label, err = "无法读取源笔记 " .. cur.path .. ": " .. tostring(r_err) }
 	end
 
-	local updated, rem_err = task_format.remove_task_by_id(content, nk)
+	local updated, rem_err = task_writeback.remove_task_by_id(content, nk)
 	if updated == nil then
 		if type(rem_err) == "string" and rem_err:find("duplicate task ID", 1, true) ~= nil then
 			proj.duplicate_keys[nk] = true
@@ -1239,13 +1236,13 @@ end
 
 -- 组装「源任务 A 并入目标任务 B」后的目标任务行与正文（D-03 / D-05 / SM01）
 local function build_merged_target_payload(
-	disk_source: task_format.SourceTask,
-	disk_target: task_format.SourceTask,
+	disk_source: task_writeback.SourceTask,
+	disk_target: task_writeback.SourceTask,
 	today: string
 ): (string, string, string)
 	local target_lane = (disk_target.lane :: string?) or const.LANE_BACKLOG
-	local created_val = task_format.parse_created_from_text(disk_target.raw_text) or disk_target.created
-	local new_raw = task_format.sanitize_task_line(disk_target.raw_text, {
+	local created_val = task_properties.parse_created_from_text(disk_target.raw_text) or disk_target.created
+	local new_raw = task_sanitize.sanitize_task_line(disk_target.raw_text, {
 		priority = if disk_target.priority == nil and disk_source.priority ~= nil then disk_source.priority else nil,
 		created = created_val,
 		start_date = if disk_target.start_date == nil and disk_source.start_date ~= nil
@@ -1259,8 +1256,8 @@ local function build_merged_target_payload(
 		id = disk_target.id,
 	})
 
-	local target_meta = task_format.parse_body_metadata(disk_target.body)
-	local source_meta = task_format.parse_body_metadata(disk_source.body)
+	local target_meta = task_body.parse_body_metadata(disk_target.body)
+	local source_meta = task_body.parse_body_metadata(disk_source.body)
 	local append_chunks: { string } = {}
 	local src_title = text.trim(disk_source.clean_title)
 	if src_title ~= "" then
@@ -1278,9 +1275,9 @@ local function build_merged_target_payload(
 		end
 	end
 
-	local merged_body = task_format.render_body_metadata(target_meta)
-	merged_body = task_format.merge_missing_session_links(merged_body, disk_source.body)
-	merged_body = task_format.merge_missing_worktree_branches(merged_body, disk_source.body)
+	local merged_body = task_body.render_body_metadata(target_meta)
+	merged_body = task_body.merge_missing_session_links(merged_body, disk_source.body)
+	merged_body = task_body.merge_missing_worktree_branches(merged_body, disk_source.body)
 	return target_lane, new_raw, merged_body
 end
 
@@ -1361,8 +1358,8 @@ function source_sync.merge_cards(
 			}
 		end
 
-		local disk_source, src_find_err = task_format.find_task_in_content_by_id(content, sk, target_path)
-		local disk_target, tgt_find_err = task_format.find_task_in_content_by_id(content, tk, target_path)
+		local disk_source, src_find_err = task_writeback.find_task_in_content_by_id(content, sk, target_path)
+		local disk_target, tgt_find_err = task_writeback.find_task_in_content_by_id(content, tk, target_path)
 		local src_dup = (src_find_err == "duplicate_in_file")
 		local tgt_dup = (tgt_find_err == "duplicate_in_file")
 		if src_dup or tgt_dup then
@@ -1403,7 +1400,7 @@ function source_sync.merge_cards(
 		end
 
 		local target_lane, new_raw, merged_body = build_merged_target_payload(disk_source, disk_target, cb.today())
-		local updated_content, _refreshed_target, dup_keys, rep_err = task_format.replace_and_remove_task_by_ids(
+		local updated_content, _refreshed_target, dup_keys, rep_err = task_writeback.replace_and_remove_task_by_ids(
 			content,
 			tk,
 			{ lane = target_lane, raw_text = new_raw, body = merged_body },
@@ -1472,8 +1469,8 @@ function source_sync.merge_cards(
 		}
 	end
 
-	local disk_target, tgt_find_err = task_format.find_task_in_content_by_id(target_content, tk, target_path)
-	local disk_source, src_find_err = task_format.find_task_in_content_by_id(source_content, sk, source_path)
+	local disk_target, tgt_find_err = task_writeback.find_task_in_content_by_id(target_content, tk, target_path)
+	local disk_source, src_find_err = task_writeback.find_task_in_content_by_id(source_content, sk, source_path)
 	local tgt_dup = (tgt_find_err == "duplicate_in_file")
 	local src_dup = (src_find_err == "duplicate_in_file")
 	if src_dup or tgt_dup then
@@ -1523,7 +1520,7 @@ function source_sync.merge_cards(
 
 	-- 第一步：写回目标文件 B
 	local target_lane, new_raw, merged_body = build_merged_target_payload(disk_source, disk_target, cb.today())
-	local updated_target, _applied_map, _refreshed_tasks, dup_keys = task_format.replace_tasks_by_ids(
+	local updated_target, _applied_map, _refreshed_tasks, dup_keys = task_writeback.replace_tasks_by_ids(
 		target_content,
 		{ [tk] = { lane = target_lane, raw_text = new_raw, body = merged_body } },
 		target_path,
@@ -1582,7 +1579,7 @@ function source_sync.merge_cards(
 		}
 	end
 
-	local updated_source, rem_err = task_format.remove_task_by_id(latest_source, sk)
+	local updated_source, rem_err = task_writeback.remove_task_by_id(latest_source, sk)
 	if updated_source == nil then
 		if type(rem_err) == "string" and rem_err:find("duplicate task ID", 1, true) ~= nil then
 			proj.duplicate_keys[sk] = true
@@ -1664,7 +1661,7 @@ function source_sync.collect_linked_session_ids(
 			local st = proj.src_map[id_key]
 			if st.body ~= "" then
 				local owner = st.id or id_key:upper()
-				for _, link in ipairs(task_format.extract_session_links(st.body)) do
+				for _, link in ipairs(task_body.extract_session_links(st.body)) do
 					local sid_k = link.session_id:lower()
 					linked[sid_k] = true
 					if owners[sid_k] == nil then
@@ -1733,7 +1730,7 @@ function source_sync.complete_card(
 		}
 	end
 
-	local disk_task, find_err = task_format.find_task_in_content_by_id(content, nk, cur.path)
+	local disk_task, find_err = task_writeback.find_task_in_content_by_id(content, nk, cur.path)
 	if find_err == "duplicate_in_file" then
 		proj.duplicate_keys[nk] = true
 		proj.has_sync_conflicts = true
@@ -1794,7 +1791,7 @@ function source_sync.complete_card(
 				completed_card = disk_task,
 			}
 		end
-		local stripped_body, branch_changed = task_format.remove_worktree_branch_from_body(disk_task.body, remove_branch)
+		local stripped_body, branch_changed = task_body.remove_worktree_branch_from_body(disk_task.body, remove_branch)
 		if not branch_changed then
 			return {
 				ok = true,
@@ -1806,7 +1803,7 @@ function source_sync.complete_card(
 			}
 		end
 		local updated_done, rep_done_err =
-			task_format.replace_task_by_id(content, nk, "Done", disk_task.raw_text, stripped_body)
+			task_writeback.replace_task_by_id(content, nk, "Done", disk_task.raw_text, stripped_body)
 		if updated_done == nil then
 			if type(rep_done_err) == "string" and rep_done_err:find("duplicate task ID", 1, true) ~= nil then
 				proj.duplicate_keys[nk] = true
@@ -1852,18 +1849,18 @@ function source_sync.complete_card(
 	end
 
 	local today = cb.today()
-	local on_comp = task_format.normalize_on_completion(disk_task.on_completion)
-	local rec_plan = task_format.plan_next_recurrence(disk_task, today)
+	local on_comp = task_properties.normalize_on_completion(disk_task.on_completion)
+	local rec_plan = task_recurrence.plan_next_occurrence(disk_task, today)
 	local rec_warning = rec_plan.warning
 
-	local next_entry: task_format.SourceTaskReplacement? = nil
+	local next_entry: task_writeback.SourceTaskReplacement? = nil
 	local next_id_key: string? = nil
 	if rec_plan.status == "ready" then
 		local used_keys: { [string]: boolean } = { [nk] = true }
 		for k, _ in pairs(proj.src_map) do
 			used_keys[k:lower()] = true
 		end
-		for _, et in ipairs(task_format.parse_source_tasks(content, cur.path, nil, nil)) do
+		for _, et in ipairs(task_writeback.parse_source_tasks(content, cur.path, nil, nil)) do
 			if et.id_status == "valid" and et.id_key ~= nil then
 				used_keys[et.id_key:lower()] = true
 			end
@@ -1878,16 +1875,16 @@ function source_sync.complete_card(
 			}
 		end
 		next_id_key = new_key
-		next_entry = task_format.build_next_recurrence(disk_task, rec_plan, today, new_id)
+		next_entry = task_recurrence.build_next_occurrence(disk_task, rec_plan, today, new_id)
 	end
 
-	local entries: { task_format.SourceTaskReplacement } = {}
+	local entries: { task_writeback.SourceTaskReplacement } = {}
 	if next_entry ~= nil then
 		table.insert(entries, next_entry)
 	end
 	if on_comp == "keep" then
-		local created_val = task_format.parse_created_from_text(disk_task.raw_text) or disk_task.created
-		local done_raw = task_format.sanitize_task_line(disk_task.raw_text, {
+		local created_val = task_properties.parse_created_from_text(disk_task.raw_text) or disk_task.created
+		local done_raw = task_sanitize.sanitize_task_line(disk_task.raw_text, {
 			lane = "Done",
 			created = created_val,
 			today = today,
@@ -1895,7 +1892,7 @@ function source_sync.complete_card(
 		})
 		local done_body = disk_task.body
 		if remove_branch ~= nil then
-			done_body = task_format.remove_worktree_branch_from_body(done_body, remove_branch)
+			done_body = task_body.remove_worktree_branch_from_body(done_body, remove_branch)
 		end
 		table.insert(entries, {
 			lane = "Done",
@@ -1904,7 +1901,7 @@ function source_sync.complete_card(
 		})
 	end
 
-	local updated_content, rep_err = task_format.replace_task_by_id_with_entries(content, nk, entries)
+	local updated_content, rep_err = task_writeback.replace_task_by_id_with_entries(content, nk, entries)
 	if updated_content == nil then
 		if type(rep_err) == "string" and rep_err:find("duplicate task ID", 1, true) ~= nil then
 			proj.duplicate_keys[nk] = true
@@ -2002,7 +1999,7 @@ function source_sync.heal_untitled_links_for_project(proj: state.ProjectState, o
 	local requests: { { session_id: string, worktree_branch: string? } } = {}
 	for _, id_key in ipairs(keys) do
 		local st = proj.src_map[id_key]
-		for _, link in ipairs(task_format.extract_session_links(st.body)) do
+		for _, link in ipairs(task_body.extract_session_links(st.body)) do
 			if link.title == "" then
 				local key = heal_miss_key(proj.cfg.pid, link.session_id, link.worktree_branch)
 				local until_ms = if use_miss_cooldown then heal_miss_until_ms[key] else nil

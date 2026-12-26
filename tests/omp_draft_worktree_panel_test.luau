@@ -8,6 +8,9 @@
 -- 4. `source_sync` & `commands`: Add task (1B prompt), Link Session exclusion, SM01/SM06 metadata roundtrip
 
 local agent_probe = require("../lib/infra/agent/agent_probe")
+local board_bridge = require("../lib/adapter/board_bridge")
+local cmd_session = require("../lib/app/cmd_session")
+local cmd_worktree_create = require("../lib/app/cmd_worktree_create")
 local command_env = require("../lib/infra/host/command_env")
 local commands = require("../lib/adapter/commands")
 local config = require("../lib/domain/config")
@@ -16,18 +19,51 @@ local draft = require("../lib/app/draft")
 local git_worktree = require("../lib/infra/worktree/git_worktree")
 local omp = require("../lib/infra/agent/omp")
 local orchestrator = require("../lib/adapter/orchestrator")
+local path_util = require("../lib/domain/path_util")
 local paths = require("../lib/infra/fs/paths")
 local scanner = require("../lib/app/scanner")
 local source_sync = require("../lib/app/source_sync")
 local state = require("../lib/domain/state")
 local status = require("../lib/domain/status")
-local task_format = require("../lib/domain/task_format")
+local task_body = require("../lib/domain/task_body")
+local task_properties = require("../lib/domain/task_properties")
+local task_writeback = require("../lib/domain/task_writeback")
 local worktree = require("../lib/infra/worktree/worktree")
 local worktree_index = require("../lib/domain/worktree_index")
 
+local function run_start_session_for_task(cx: any, proj: state.ProjectState, id_key: string)
+	command_env.resolve_card_snapshot_by_id_async(proj, id_key, cx, function(nk, snap, _src, ncx)
+		local active_cx = ncx or cx
+		if nk and snap then
+			cmd_session.start_session_for_card(active_cx, proj, nk, snap)
+			board_bridge.publish_agent_states(active_cx)
+		end
+	end)
+end
+
+local function run_start_worktree_for_task(cx: any, proj: state.ProjectState, id_key: string)
+	command_env.resolve_card_snapshot_by_id_async(proj, id_key, cx, function(nk, snap, _src, ncx)
+		local active_cx = ncx or cx
+		if nk and snap then
+			cmd_worktree_create.start_worktree_for_card(active_cx, proj, nk, snap)
+			board_bridge.publish_agent_states(active_cx)
+		end
+	end)
+end
+
+local function run_open_session_for_task(cx: any, proj: state.ProjectState, id_key: string, target_sid: string?)
+	command_env.resolve_card_snapshot_by_id_async(proj, id_key, cx, function(nk, snap, _src, ncx)
+		local active_cx = ncx or cx
+		if nk and snap then
+			cmd_session.open_session_for_card(active_cx, proj, nk, snap, target_sid)
+			board_bridge.publish_agent_states(active_cx)
+		end
+	end)
+end
+
 local function seed_git_worktree(main_root: string, wt_path: string, wt_id: string, branch: string?)
-	local norm_main = paths.normalize(main_root)
-	local norm_wt = paths.normalize(wt_path)
+	local norm_main = path_util.normalize(main_root)
+	local norm_wt = path_util.normalize(wt_path)
 	local meta_dir = norm_main .. "/.git/worktrees/" .. wt_id
 	pcall(tern.fs.mkdir, norm_main .. "/.git")
 	pcall(tern.fs.mkdir, norm_main .. "/.git/worktrees")
@@ -45,7 +81,7 @@ end
 
 local function seed_source_note(proj: state.ProjectState, note_path: string, content: string)
 	tern.fs.write(note_path, content)
-	local parsed = task_format.parse_source_tasks(
+	local parsed = task_writeback.parse_source_tasks(
 		content,
 		note_path,
 		proj.cfg.default_tag_key,
@@ -58,8 +94,8 @@ local function parse_note_lanes(
 	note_path: string,
 	default_tag_key: string?,
 	exclude_tag_keys: { string }?
-): { [string]: { task_format.SourceTask } }
-	local lanes: { [string]: { task_format.SourceTask } } = {
+): { [string]: { task_writeback.SourceTask } }
+	local lanes: { [string]: { task_writeback.SourceTask } } = {
 		Backlog = {},
 		Ready = {},
 		Doing = {},
@@ -69,7 +105,7 @@ local function parse_note_lanes(
 	if not tern.fs.exists(note_path) then
 		return lanes
 	end
-	local parsed = task_format.parse_source_tasks(tern.fs.read(note_path), note_path, default_tag_key, exclude_tag_keys)
+	local parsed = task_writeback.parse_source_tasks(tern.fs.read(note_path), note_path, default_tag_key, exclude_tag_keys)
 	for _, t in ipairs(parsed) do
 		if t.importable and t.lane and lanes[t.lane] then
 			table.insert(lanes[t.lane], t)
@@ -405,7 +441,7 @@ test("Complete task command: branchless card closes live Agent Pane & marks Done
 	local merge_stderr = "\226\156\151 Rebase onto main failed due to conflicts"
 	local make_cx: () -> any
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -543,7 +579,7 @@ test("Complete task command: branchless card closes live Agent Pane & marks Done
 	}, "\n") .. "\n"
 	seed_source_note(proj, note_path, multi_note)
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -742,7 +778,7 @@ test("Add task command and Edit Task Link Session enforce board-wide session exc
 		register_draft = function() end,
 	}
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return active_proj, nil
 		end,
@@ -788,7 +824,7 @@ test("Add task command and Edit Task Link Session enforce board-wide session exc
 	local cmd_session = require("../lib/app/cmd_session")
 	local function pick_and_create_from_session()
 		local exclude_ids = source_sync.collect_linked_session_ids(proj, nil, nil)
-		commands.prompt_and_pick_omp_session(
+		cmd_session.prompt_and_pick_omp_session(
 			make_cx(),
 			proj,
 			{},
@@ -1064,9 +1100,9 @@ test("omp Agent Pane Add task: single/multi board matching, tag_sessions auto-ta
 		return cx_obj
 	end
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function(root: string)
-			return state.projects_by_root[paths.normalize(root)], nil
+			return state.projects_by_root[path_util.normalize(root)], nil
 		end,
 		resolve_active_project = function()
 			return notes_proj
@@ -1147,14 +1183,14 @@ test("omp Agent Pane Add task: single/multi board matching, tag_sessions auto-ta
 	notes_proj.last_selected_id_key = card_notes.id_key
 	notes_proj.last_selected_tags = card_notes.tags
 	focused_pane = { pane = 9900, kind = "terminal", cwd = tmp_notes }
-	commands.open_session_for_task(make_cx(), notes_proj, card_notes.id_key)
+	run_open_session_for_task(make_cx(), notes_proj, card_notes.id_key)
 	equal(#focused_calls, 1, "Open session focused existing live pane")
 	equal(focused_calls[1], 8801, "Open session focused pane 8801")
 
 	-- 3b. Reload fallback: `live_panes` cleared while `pane_session_ids` still knows pane 8801 -> focuses 8801 without spawning terminal
 	command_env.panes.live_panes[sid_agent:lower()] = nil
 	toasts = {}
-	commands.open_session_for_task(make_cx(), notes_proj, card_notes.id_key)
+	run_open_session_for_task(make_cx(), notes_proj, card_notes.id_key)
 	equal(#focused_calls, 2, "Open session focused pane 8801 via pane_session_ids fallback")
 	equal(focused_calls[2], 8801, "Open session fallback focused pane 8801")
 	equal(command_env.panes.live_panes[sid_agent:lower()], 8801, "Open session fallback backfilled live_panes")
@@ -1243,19 +1279,19 @@ end)
 test("state machine fixes: body metadata roundtrip preserves ⚠️ warning & downgrades branch on unlink, draft exit stops polling, and worktree ops are mutually exclusive", function()
 	-- 1. SM01 roundtrip preserves ⚠️ Agent Session ID not detected when updating notes; FIFO consumes on upsert; SM06 preserves 🌿 on unlink
 	local body_with_warn = "Subtask note\n💬 11111111-1111-1111-1111-111111111111 🌿 feat-1 Existing Title\n⚠️ Agent Session ID not detected"
-	local m = task_format.parse_body_metadata(body_with_warn)
+	local m = task_body.parse_body_metadata(body_with_warn)
 	equal(m.missing_session_warnings, 1, "parsed 1 missing session warning")
 	m.notes = "Updated note"
-	local roundtrip = task_format.render_body_metadata(m)
+	local roundtrip = task_body.render_body_metadata(m)
 	assert(roundtrip:find("Agent Session ID not detected", 1, true) ~= nil, "notes update preserves ⚠️ warning")
 	assert(roundtrip:find("🌿 feat-1", 1, true) ~= nil, "notes update preserves inline 🌿 branch")
 
-	local after_upsert = task_format.append_or_update_session_link(roundtrip, "22222222-2222-2222-2222-222222222222", "New Session", nil)
+	local after_upsert = task_body.append_or_update_session_link(roundtrip, "22222222-2222-2222-2222-222222222222", "New Session", nil)
 	assert(after_upsert:find("Agent Session ID not detected", 1, true) == nil, "⚠️ warning consumed after new session link (FIFO)")
 
-	local after_unlink, removed = task_format.remove_session_link_from_body(after_upsert, "11111111-1111-1111-1111-111111111111")
+	local after_unlink, removed = task_body.remove_session_link_from_body(after_upsert, "11111111-1111-1111-1111-111111111111")
 	equal(removed, true, "branched session link removed")
-	local remaining_branches = task_format.extract_worktree_branches(after_unlink)
+	local remaining_branches = task_body.extract_worktree_branches(after_unlink)
 	equal(#remaining_branches, 1, "SM06 guard downgrades orphaned inline branch to standalone 🌿 line")
 	equal(remaining_branches[1], "feat-1", "standalone 🌿 feat-1 preserved for Complete task merge")
 
@@ -1541,7 +1577,7 @@ test("Cross-reload wt merge recovery: KV persistence, startup lock & PID-reuse g
 		snapshot_candidate_dirs = function() return {} end,
 		register_draft = function() end,
 	}
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function() return active_proj, nil end,
 		resolve_active_project = function() return active_proj end,
 		run_project_scan = function() end,
@@ -1760,7 +1796,7 @@ test("Cross-reload wt merge recovery: KV persistence, startup lock & PID-reuse g
 
 	local inspect_stdout = ""
 	local inspect_calls = 0
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function() return active_proj, nil end,
 		resolve_active_project = function() return active_proj end,
 		run_project_scan = function() end,
@@ -2167,8 +2203,8 @@ test("heal_untitled_links_for_project does not re-insert a session unlinked duri
 	assert(#pending_timers == 1, "remaining cards deferred to next timer slice")
 
 	-- Identify the 2 cards still pending in the second slice (not yet healed in slice 1)
-	local parsed_after_slice1: { [string]: task_format.SourceTask } = {}
-	for _, st in ipairs(task_format.parse_source_tasks(tern.fs.read(note_path), note_path, nil, nil)) do
+	local parsed_after_slice1: { [string]: task_writeback.SourceTask } = {}
+	for _, st in ipairs(task_writeback.parse_source_tasks(tern.fs.read(note_path), note_path, nil, nil)) do
 		if st.id_key then
 			parsed_after_slice1[st.id_key] = st
 		end
@@ -2208,8 +2244,8 @@ test("heal_untitled_links_for_project does not re-insert a session unlinked duri
 	assert(next_slice ~= nil, "deferred slice callback exists")
 	next_slice(nil)
 
-	local final_parsed: { [string]: task_format.SourceTask } = {}
-	for _, st in ipairs(task_format.parse_source_tasks(tern.fs.read(note_path), note_path, nil, nil)) do
+	local final_parsed: { [string]: task_writeback.SourceTask } = {}
+	for _, st in ipairs(task_writeback.parse_source_tasks(tern.fs.read(note_path), note_path, nil, nil)) do
 		if st.id_key then
 			final_parsed[st.id_key] = st
 		end
@@ -2392,7 +2428,7 @@ test("orchestrator.is_omp_pane_ready queries root='dock' first so large main sur
 
 	-- Verify A49 title with 💬 / 🌿 / <placeholders> survives clean_title + format_paste_payload
 	local a49_raw = "标记记录格式修改为 💬 <uuid> 🌿 <branch> <title> ➕ 2026-11-09 #tern-board 🆔 A49"
-	local cleaned = task_format.clean_title(a49_raw)
+	local cleaned = task_properties.clean_title(a49_raw)
 	equal(cleaned, "标记记录格式修改为 💬 <uuid> 🌿 <branch> <title>", "A49 clean_title preserves emoji and placeholders")
 	equal(
 		draft.format_paste_payload(cleaned),
@@ -2450,7 +2486,7 @@ test("Complete task from linked omp Agent Pane: branchless unindexed pane, workt
 		register_draft = function() end,
 	}
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function() return proj, nil end,
 		resolve_active_project = function() return proj end,
 		run_project_scan = function() end,
@@ -2647,7 +2683,7 @@ test("commands: bulk probe_all_agent_pane_links and source_sync task change sync
 	}
 
 	local inspect_calls = 0
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -2675,11 +2711,11 @@ test("commands: bulk probe_all_agent_pane_links and source_sync task change sync
 		end,
 	})
 	source_sync.set_on_tasks_changed(function(_p: state.ProjectState, changed_cx: WindowCx?)
-		commands.revalidate_linked_agent_panes(changed_cx)
+		agent_probe.revalidate_linked_agent_panes(changed_cx)
 	end)
 
 	-- 1. Startup bulk probe colors all linked tabs in one `tern inspect --json` call
-	commands.probe_all_agent_pane_links(fake_cx, true)
+	agent_probe.probe_all_agent_pane_links(fake_cx, true)
 	equal(inspect_calls, 1, "bulk probe spawns exactly one tern inspect --json call")
 	equal(command_env.panes.linked_task_by_pane[9101], "T1", "pane 9101 linked to T1")
 	equal(command_env.panes.linked_task_by_pane[9102], "T2", "pane 9102 linked to T2")
@@ -2786,7 +2822,7 @@ test("start-session slices Backlog->Doing advance and omp launch across 1ms time
 		}
 	end
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -2816,7 +2852,7 @@ test("start-session slices Backlog->Doing advance and omp launch across 1ms time
 	})
 
 	-- Case 1: Backlog card -> sync step only prepares; timer #1 advances to Doing; timer #2 launches omp
-	commands.start_session_for_task(make_cx(), proj, selected_id_key)
+	run_start_session_for_task(make_cx(), proj, selected_id_key)
 	equal(#queued_timers, 1, "Backlog card schedules timer #1 for Doing transition")
 	equal(queued_timers[1].ms, 1, "timer #1 delay is 1ms")
 	equal(#terminal_spawns, 0, "omp not spawned synchronously inside start-session command")
@@ -2835,7 +2871,7 @@ test("start-session slices Backlog->Doing advance and omp launch across 1ms time
 	-- Case 2: Doing card -> skips advance slice and launches omp directly in timer #1
 	queued_timers = {}
 	selected_id_key = "a2"
-	commands.start_session_for_task(make_cx(), proj, selected_id_key)
+	run_start_session_for_task(make_cx(), proj, selected_id_key)
 	equal(#queued_timers, 1, "Doing card schedules single 1ms timer for omp launch")
 	equal(#terminal_spawns, 1, "omp still not spawned synchronously")
 
@@ -2993,7 +3029,7 @@ test("start-session re-validates target Tern Session across timer hops and abort
 		}
 	end
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -3021,7 +3057,7 @@ test("start-session re-validates target Tern Session across timer hops and abort
 	})
 
 	-- Scenario A: Prepared while on `api` (cached `stay`), then user switches to `other` before timer #1 fires
-	commands.start_session_for_task(make_cx(), proj, "a1")
+	run_start_session_for_task(make_cx(), proj, "a1")
 	equal(#queued_timers, 1, "timer #1 scheduled for launch")
 	active_session = all_sessions[2] -- switch to `other` before timer fires
 
@@ -3040,7 +3076,7 @@ test("start-session re-validates target Tern Session across timer hops and abort
 	switches = {}
 	toasts = {}
 	active_session = all_sessions[2] -- start on `other`
-	commands.start_session_for_task(make_cx(), proj, "a1")
+	run_start_session_for_task(make_cx(), proj, "a1")
 	queued_timers[1].fn(make_cx()) -- switches to `api` and queues timer #2
 	equal(#switches, 1, "switched to api in timer #1")
 	active_session = all_sessions[2] -- drifts back to `other` before timer #2
@@ -3168,7 +3204,7 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 	}
 
 	local head_calls = 0
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -3199,7 +3235,7 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 	})
 
 	-- 1. Probe migrates T1 in-place from old_sid_1 -> new_sid_1, and ignores parentSession-only fork_sid_2
-	commands.probe_all_agent_pane_links(fake_cx, true)
+	agent_probe.probe_all_agent_pane_links(fake_cx, true)
 	equal(head_calls, 2, "bounded fs_read called once per unlinked pane on first probe")
 	equal(command_env.panes.linked_task_by_pane[9201], "T1", "continuation pane 9201 linked to T1")
 	equal(command_env.panes.live_panes[old_sid_1:lower()], nil, "old session ID evicted from live_panes")
@@ -3233,7 +3269,7 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 	assert(updated_note:find(fork_sid_2, 1, true) == nil, "fork session ID not written to T2")
 
 	-- 2. Re-probing does NOT invoke `head` again (T1 now hits O(1) board match; fork_sid_2 is cached)
-	commands.probe_all_agent_pane_links(fake_cx, true)
+	agent_probe.probe_all_agent_pane_links(fake_cx, true)
 	equal(head_calls, 2, "subsequent probe does not re-read jsonl headers")
 
 	-- 3. Transient `head` timeout does NOT permanently poison cache; next probe retries and migrates T2
@@ -3252,7 +3288,7 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 	)
 	local fail_head_once = true
 	local retry_head_calls = 0
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -3287,11 +3323,11 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 		end,
 	})
 
-	commands.probe_agent_pane_link(fake_cx, 9202, true)
+	agent_probe.probe_agent_pane_link(fake_cx, 9202, true)
 	equal(retry_head_calls, 1, "first attempt ran bounded fs_read and hit transient error")
 	equal(command_env.panes.linked_task_by_pane[9202], nil, "pane 9202 remains unlinked after read error")
 
-	commands.probe_agent_pane_link(fake_cx, 9202, true)
+	agent_probe.probe_agent_pane_link(fake_cx, 9202, true)
 	equal(retry_head_calls, 2, "second probe retried bounded fs_read after transient error")
 	equal(command_env.panes.linked_task_by_pane[9202], "T2", "pane 9202 linked to T2 after retry succeeds")
 	equal(command_env.panes.live_panes[new_sid_2:lower()], 9202, "new_sid_2 bound in live_panes after retry")
@@ -3314,7 +3350,7 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 	local note_without_t2_link = tern.fs.read(note_path):gsub("    💬 " .. escaped_sid_2 .. "[^\n]*\n", "")
 	assert(note_without_t2_link:find(new_sid_2, 1, true) == nil, "T2 session link removed from disk")
 	tern.fs.write(note_path, note_without_t2_link)
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -3341,7 +3377,7 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 			end
 		end,
 	})
-	commands.probe_agent_pane_link(fake_cx, 9202, true)
+	agent_probe.probe_agent_pane_link(fake_cx, 9202, true)
 	equal(command_env.panes.linked_task_by_pane[9202], nil, "stale cache no-op does not falsely bind pane 9202")
 	equal(command_env.panes.live_panes[new_sid_3:lower()], nil, "new_sid_3 not falsely bound in live_panes")
 
@@ -3360,7 +3396,7 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 		'{"type":"session","id":"' .. sid_chain_3 .. '","continuationOf":"' .. sid_chain_2 .. '","cwd":"' .. repo .. '"}\n'
 	)
 	local chain_read_calls = 0
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -3390,12 +3426,12 @@ test("commands: continuationOf migrates card session pointer in-place while pare
 			end
 		end,
 	})
-	commands.probe_all_agent_pane_links(fake_cx, true)
+	agent_probe.probe_all_agent_pane_links(fake_cx, true)
 	equal(chain_read_calls, 2, "both S3 and S2 read header once")
 	equal(command_env.panes.linked_task_by_pane[9202], nil, "S3 cannot migrate before S2 lands on T1")
 	equal(command_env.panes.linked_task_by_pane[9201], "T1", "S2 migrates T1 from new_sid_1 -> sid_chain_2")
 	-- Next probe uses cached S3 header (no extra `fs_read`) and migrates T1: sid_chain_2 -> sid_chain_3
-	commands.probe_agent_pane_link(fake_cx, 9202, true)
+	agent_probe.probe_agent_pane_link(fake_cx, 9202, true)
 	equal(chain_read_calls, 2, "S3 migration reuses cached continuationOf without re-reading file")
 	equal(command_env.panes.linked_task_by_pane[9202], "T1", "S3 migrates T1 after S2 landed")
 
@@ -3554,9 +3590,9 @@ test("omp Agent Pane Add task: slices pick:next and prompt:next across 1ms timer
 		return cx_obj
 	end
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function(r: string)
-			return state.projects_by_root[paths.normalize(r)], nil
+			return state.projects_by_root[path_util.normalize(r)], nil
 		end,
 		resolve_active_project = function()
 			return proj_a
@@ -3788,7 +3824,7 @@ test("Start worktree from linked omp Agent Pane: migration, working guard, stale
 		return cx
 	end
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function() return proj, nil end,
 		resolve_active_project = function() return proj end,
 		run_project_scan = function() end,
@@ -4271,7 +4307,7 @@ test("commands: start-worktree reuses existing worktree, guards main repo & same
 		return cx
 	end
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function() return proj, nil end,
 		resolve_active_project = function() return proj end,
 		run_project_scan = function() end,
@@ -5219,7 +5255,7 @@ test("Git native worktree metadata resolves arbitrary sibling slash branches (fe
 		tern.fs.exists
 	)
 	equal(exists, true, "git_worktree.resolve_dir_for_branch finds sibling dir for feat/login")
-	equal(resolved_dir, paths.normalize(sibling_wt), "resolved path points to sibling worktree dir")
+	equal(resolved_dir, path_util.normalize(sibling_wt), "resolved path points to sibling worktree dir")
 
 	local active_wts = git_worktree.list_repo_worktrees(tmp_root, tern.fs.list, tern.fs.read, tern.fs.exists)
 	equal(#active_wts, 1, "list_repo_worktrees finds 1 active worktree")
@@ -5243,7 +5279,7 @@ test("Git native worktree metadata resolves arbitrary sibling slash branches (fe
 		active_wts
 	)
 	equal(found_path, expected_sdir .. "/2026-12-20T12-00-00Z_" .. sid .. ".jsonl", "omp.resolve_jsonl_path finds session under sibling worktree dir")
-	equal(found_cwd, paths.normalize(sibling_wt), "omp.resolve_jsonl_path returns sibling worktree cwd")
+	equal(found_cwd, path_util.normalize(sibling_wt), "omp.resolve_jsonl_path returns sibling worktree cwd")
 	equal(found_branch, "feat/login", "omp.resolve_jsonl_path preserves real branch feat/login")
 
 	local closed_panes: { number } = {}
@@ -5366,7 +5402,7 @@ test("Open session defers terminal spawn across Tern Session switch and aborts o
 		end,
 	})
 
-	commands.open_session_for_task(fake_cx, proj, "a820")
+	run_open_session_for_task(fake_cx, proj, "a820")
 	equal(#switches, 1, "Open session switches to work-sess")
 	equal(#spawns, 0, "Open session defers hosts:terminal across 1ms timer after switch")
 	equal(#timers, 1, "1ms verification timer scheduled")
@@ -5377,7 +5413,7 @@ test("Open session defers terminal spawn across Tern Session switch and aborts o
 	equal(toasts[#toasts].level, "error", "drift shows error toast")
 
 	-- Now simulate successful switch to work-sess -> timer proceeds to spawn
-	commands.open_session_for_task(fake_cx, proj, "a820")
+	run_open_session_for_task(fake_cx, proj, "a820")
 	current_sess_name = "work-sess"
 	timers[#timers](fake_cx)
 	equal(#spawns, 1, "spawn proceeds once target session is active")
@@ -5500,7 +5536,7 @@ test("open-session startup grace preserves pre-bound task, syncs blue tab & butt
 		toast = function() end,
 	}
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -5591,13 +5627,13 @@ test("open-session startup grace preserves pre-bound task, syncs blue tab & butt
 	command_env.bind_agent_pane_and_sync(fake_cx, sid, 9602, "S20261221")
 	equal(command_env.panes.linked_task_by_pane[9602], "S20261221", "pane 9602 pre-bound")
 	now = 20000 + const.PENDING_SESSION_BIND_GRACE_MS + 1
-	commands.probe_agent_pane_link(fake_cx, 9602, true)
+	agent_probe.probe_agent_pane_link(fake_cx, 9602, true)
 	equal(command_env.panes.linked_task_by_pane[9602], nil, "expired startup grace allows empty inspect to unlink pane 9602")
 	command_env.refresh_omp_agent_panes(fake_cx, 9601)
 	equal(command_env.panes.omp_agent_panes[9601], false, "after grace cleared, non-omp surface.role updates omp_agent_panes to false")
 
-	commands.forget_agent_pane_probe(9601)
-	commands.forget_agent_pane_probe(9602)
+	agent_probe.forget_agent_pane_probe(9601)
+	agent_probe.forget_agent_pane_probe(9602)
 	state.projects_by_pid = prev_by_pid
 	state.projects_by_root = prev_by_root
 	command_env.panes.omp_agent_panes = prev_omp
@@ -5637,19 +5673,19 @@ test("compose_agent_prompt and build_paste_argv compose body notes, strip SM01 m
 		"参考：https://example.com/spec #API",
 	}, "\n")
 	equal(
-		task_format.compose_agent_prompt("  修复登录态  ", mixed_body),
+		task_body.compose_agent_prompt("  修复登录态  ", mixed_body),
 		expected_prompt,
 		"title + multiline body strips SM01 metadata and edge blank lines while keeping internal structure"
 	)
 
 	-- 2. 无正文或仅含元数据行：与改造前逐字节一致
 	equal(
-		task_format.compose_agent_prompt("仅标题任务", ""),
+		task_body.compose_agent_prompt("仅标题任务", ""),
 		"仅标题任务",
 		"title only without body stays identical"
 	)
 	equal(
-		task_format.compose_agent_prompt(
+		task_body.compose_agent_prompt(
 			"仅元数据正文",
 			"💬 01a282e5-39d1-710e-9801-ac75c126f1f8 标题\n🌿 feat/a\n⚠️ Agent Session ID not detected"
 		),
@@ -5660,12 +5696,12 @@ test("compose_agent_prompt and build_paste_argv compose body notes, strip SM01 m
 	-- 3. 空标题 + 非空正文（含 - / -- 开头行）
 	local dash_body = "💬 01a282e5-39d1-710e-9801-ac75c126f1f8\n\n--model neon\n- [ ] 第一步"
 	equal(
-		task_format.compose_agent_prompt("", dash_body),
+		task_body.compose_agent_prompt("", dash_body),
 		"--model neon\n- [ ] 第一步",
 		"empty title with non-empty body uses trimmed notes directly"
 	)
 	equal(
-		task_format.compose_agent_prompt("   ", "💬 01a282e5-39d1-710e-9801-ac75c126f1f8\n   \n🌿 feat/x"),
+		task_body.compose_agent_prompt("   ", "💬 01a282e5-39d1-710e-9801-ac75c126f1f8\n   \n🌿 feat/x"),
 		"",
 		"empty title with metadata/blank-only body yields empty prompt"
 	)
@@ -5835,7 +5871,7 @@ test("start_session_for_task and start_worktree_for_task include stripped body n
 	}
 
 	-- 1. 手动新建会话（标题 + 多行正文 + 元数据剥离）
-	commands.start_session_for_task(fake_cx, proj, "b1")
+	run_start_session_for_task(fake_cx, proj, "b1")
 	equal(#registered_drafts, 1, "start_session_for_task registered 1 draft for B1")
 	equal(
 		registered_drafts[1].prompt,
@@ -5844,7 +5880,7 @@ test("start_session_for_task and start_worktree_for_task include stripped body n
 	)
 
 	-- 2. 空标题 + 非空正文（含 -- 开头行）
-	commands.start_session_for_task(fake_cx, proj, "b2")
+	run_start_session_for_task(fake_cx, proj, "b2")
 	equal(#registered_drafts, 2, "start_session_for_task registered draft for empty-title B2")
 	equal(
 		registered_drafts[2].prompt,
@@ -5854,7 +5890,7 @@ test("start_session_for_task and start_worktree_for_task include stripped body n
 
 	-- 3. 看板触发新建 Worktree 带入标题与正文
 	prompt_branch_to_submit = "feat-b1"
-	commands.start_worktree_for_task(fake_cx, proj, "b1")
+	run_start_worktree_for_task(fake_cx, proj, "b1")
 	equal(#registered_drafts, 3, "start_worktree_for_task registered draft for B1")
 	equal(
 		registered_drafts[3].prompt,
@@ -6241,7 +6277,10 @@ test("R-22: close_card_session_panes guards remote/block/foreign-task panes and 
 	cmd_wt_merge.complete_task_for_card(reload_cx, proj_before, "hr1", snap_hr1, nil)
 	equal(#spawned, 1, "spawned wt merge for br-1")
 	local saved_rec1 = worktree.load_pending_merges(kv_get)["9601"]
-	assert(saved_rec1 ~= nil and saved_rec1.session_ids ~= nil and #saved_rec1.session_ids == 3, "persisted all 3 session_ids in PendingWtMergeRecord")
+	local saved_links = if saved_rec1 ~= nil and type(saved_rec1.body_snapshot) == "string"
+		then task_body.extract_session_links(saved_rec1.body_snapshot)
+		else {}
+	assert(saved_rec1 ~= nil and #saved_links == 3, "persisted all 3 session links in PendingWtMergeRecord.body_snapshot")
 
 	-- 模拟 Host 模式下 Window VM 重载：新 ProjectState 的 `src_map` 完全为空 `{}`，所有写操作经 sync_client RPC 发往 Host Worker
 	local sync_client = require("../lib/adapter/sync_client")
@@ -6354,20 +6393,20 @@ test("git_worktree metadata edges: relative gitdir, bare repo, detached HEAD, pr
 	for _, item in ipairs(listed) do
 		by_path[item.path] = item
 	end
-	assert(by_path[paths.normalize(sibling_abs)] ~= nil, "absolute sibling worktree listed")
-	equal(by_path[paths.normalize(sibling_abs)].branch, "feat/oauth/v2", "multi-slash real branch preserved")
-	assert(by_path[paths.normalize(sibling_rel)] ~= nil, "relative-gitdir sibling worktree listed")
-	equal(by_path[paths.normalize(sibling_rel)].branch, "fix/rel-path", "relative-gitdir branch preserved")
-	assert(by_path[paths.normalize(detached_wt)] ~= nil, "detached worktree listed")
-	equal(by_path[paths.normalize(detached_wt)].branch, nil, "detached HEAD yields nil branch")
-	equal(by_path[paths.normalize(gone_wt)], nil, "dead unpruned worktree filtered when fs_exists provided")
+	assert(by_path[path_util.normalize(sibling_abs)] ~= nil, "absolute sibling worktree listed")
+	equal(by_path[path_util.normalize(sibling_abs)].branch, "feat/oauth/v2", "multi-slash real branch preserved")
+	assert(by_path[path_util.normalize(sibling_rel)] ~= nil, "relative-gitdir sibling worktree listed")
+	equal(by_path[path_util.normalize(sibling_rel)].branch, "fix/rel-path", "relative-gitdir branch preserved")
+	assert(by_path[path_util.normalize(detached_wt)] ~= nil, "detached worktree listed")
+	equal(by_path[path_util.normalize(detached_wt)].branch, nil, "detached HEAD yields nil branch")
+	equal(by_path[path_util.normalize(gone_wt)], nil, "dead unpruned worktree filtered when fs_exists provided")
 
 	-- 验证 inspect_cwd：深层子目录反查、主仓返回 nil、submodule 绝不误判
 	local insp_rel = git_worktree.inspect_cwd(sibling_rel .. "/src/deep", tern.fs.exists, tern.fs.read)
 	assert(insp_rel ~= nil, "inspect_cwd resolves deep subdirectory inside relative-gitdir worktree")
 	if insp_rel then
-		equal(insp_rel.path, paths.normalize(sibling_rel), "inspect_cwd returns worktree root")
-		equal(insp_rel.main_root, paths.normalize(main_repo), "inspect_cwd resolves main_root via commondir")
+		equal(insp_rel.path, path_util.normalize(sibling_rel), "inspect_cwd returns worktree root")
+		equal(insp_rel.main_root, path_util.normalize(main_repo), "inspect_cwd resolves main_root via commondir")
 		equal(insp_rel.branch, "fix/rel-path", "inspect_cwd returns real HEAD branch")
 	end
 	equal(git_worktree.inspect_cwd(main_repo, tern.fs.exists, tern.fs.read), nil, "main repo .git dir returns nil")
@@ -6387,7 +6426,7 @@ test("git_worktree metadata edges: relative gitdir, bare repo, detached HEAD, pr
 	equal(#bare_listed, 1, "bare repo lists linked worktree")
 	equal(bare_listed[1].branch, "feat/bare", "bare repo worktree branch parsed")
 	local insp_bare = git_worktree.inspect_cwd(bare_wt, tern.fs.exists, tern.fs.read)
-	assert(insp_bare ~= nil and insp_bare.main_root == paths.normalize(bare_repo), "inspect_cwd resolves bare repo main_root")
+	assert(insp_bare ~= nil and insp_bare.main_root == path_util.normalize(bare_repo), "inspect_cwd resolves bare repo main_root")
 
 	-- 3. Monorepo 子目录映射
 	local mono_idx = worktree_index.new()

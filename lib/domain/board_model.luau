@@ -7,7 +7,8 @@
 -- 3. 各优先级组内排序严格服从看板统一确定性顺序（未完成优先，已完成置于组尾）。
 
 local const = require("./const")
-local task_format = require("./task_format")
+local task_body = require("./task_body")
+local task_writeback = require("./task_writeback")
 local text = require("./text")
 
 local board_model = {}
@@ -65,7 +66,7 @@ export type CardProjection = {
 	auto_start: boolean,
 	auto_start_time: string?,
 	tags: { string },
-	session_links: { task_format.SessionLink },
+	session_links: { task_body.SessionLink },
 	worktree_branches: { string },
 	is_done: boolean,
 	is_hard_due: boolean,
@@ -251,8 +252,6 @@ for _, def in ipairs(board_model.VIEW_DEFS) do
 	VIEW_DEF_BY_ID[def.id] = def
 end
 
-board_model.agent_state_urgency = const.agent_state_urgency
-
 function board_model.is_valid_priority_group_id(gid: string?): boolean
 	return type(gid) == "string" and PRIORITY_GROUP_BY_ID[gid] ~= nil
 end
@@ -313,11 +312,109 @@ function board_model.priority_to_group_id(priority: string?): string
 	return "p0"
 end
 
-function board_model.priority_group_def(gid_or_priority: string?): PriorityGroupDef
-	if gid_or_priority ~= nil and PRIORITY_GROUP_BY_ID[gid_or_priority] ~= nil then
-		return PRIORITY_GROUP_BY_ID[gid_or_priority]
+export type SortableCard = {
+	completed: string?,
+	due: string?,
+	priority: string?,
+	scheduled: string?,
+	start_date: string?,
+	created: string?,
+	id_key: string?,
+}
+
+local PRIORITY_RANK: { [string]: number } = {
+	["1"] = 1,
+	["2"] = 2,
+	["3"] = 3,
+	["4"] = 4,
+	["5"] = 5,
+}
+
+local function priority_rank(p: string?): number
+	if p ~= nil then
+		return PRIORITY_RANK[p] or 3.5
 	end
-	return PRIORITY_GROUP_BY_ID[board_model.priority_to_group_id(gid_or_priority)]
+	return 3.5
+end
+
+local function compare_optional_string(a: string?, b: string?, ascending: boolean, nil_first: boolean): boolean?
+	if a ~= nil and b ~= nil then
+		if a ~= b then
+			return if ascending then a < b else a > b
+		end
+		return nil
+	end
+	if a == nil and b == nil then
+		return nil
+	end
+	if a == nil then
+		return nil_first
+	end
+	return not nil_first
+end
+
+local function compare_id_key_desc(a: string?, b: string?): boolean?
+	if a == nil or b == nil then
+		return compare_optional_string(a, b, false, false)
+	end
+	if a == b then
+		return nil
+	end
+	local a_num = if a:match("^%d+$") then tonumber(a) else nil
+	local b_num = if b:match("^%d+$") then tonumber(b) else nil
+	if a_num ~= nil and b_num ~= nil then
+		if a_num ~= b_num then
+			return a_num > b_num
+		end
+		return a > b
+	end
+	if a_num ~= nil then
+		return true
+	end
+	if b_num ~= nil then
+		return false
+	end
+	return a > b
+end
+
+-- 看板卡片统一的确定性排序规则：
+-- 1. completed（✅）降序  2. due（📅）升序  3. priority 升序（无优先级按 3.5 计）
+-- 4. scheduled（⏳）升序（无值优先）  5. start_date（🛫）升序（无值优先）
+-- 6. created（➕）降序  7. id_key 降序（纯数字按数值降序且优先于非纯数字，非纯数字按字符串降序）
+function board_model.compare_cards<T>(a: T, b: T): boolean
+	local ca = (a :: any) :: SortableCard
+	local cb = (b :: any) :: SortableCard
+
+	local completed_cmp = compare_optional_string(ca.completed, cb.completed, false, false)
+	if completed_cmp ~= nil then
+		return completed_cmp
+	end
+	local due_cmp = compare_optional_string(ca.due, cb.due, true, false)
+	if due_cmp ~= nil then
+		return due_cmp
+	end
+	local pa = priority_rank(ca.priority)
+	local pb = priority_rank(cb.priority)
+	if pa ~= pb then
+		return pa < pb
+	end
+	local scheduled_cmp = compare_optional_string(ca.scheduled, cb.scheduled, true, true)
+	if scheduled_cmp ~= nil then
+		return scheduled_cmp
+	end
+	local start_cmp = compare_optional_string(ca.start_date, cb.start_date, true, true)
+	if start_cmp ~= nil then
+		return start_cmp
+	end
+	local created_cmp = compare_optional_string(ca.created, cb.created, false, false)
+	if created_cmp ~= nil then
+		return created_cmp
+	end
+	local id_cmp = compare_id_key_desc(ca.id_key, cb.id_key)
+	if id_cmp ~= nil then
+		return id_cmp
+	end
+	return false
 end
 
 function board_model.group_id_to_priority_spec(gid: string): string?
@@ -329,7 +426,7 @@ function board_model.normalize_view(raw: any): BoardView
 	if raw == "tag" then
 		return "tag"
 	end
-	if raw == "date" or raw == "matrix" then
+	if raw == "date" then
 		return "date"
 	end
 	return "priority"
@@ -467,9 +564,9 @@ local function order_cards_deterministically(cards: { CardProjection }): { CardP
 		end
 	end
 
-	table.sort(open_cards, task_format.compare_cards)
+	table.sort(open_cards, board_model.compare_cards)
 	if #done_cards > 0 then
-		table.sort(done_cards, task_format.compare_cards)
+		table.sort(done_cards, board_model.compare_cards)
 		for _, c in ipairs(done_cards) do
 			table.insert(open_cards, c)
 		end
@@ -552,7 +649,7 @@ end
 -- ============================================================================
 
 local function resolve_card_agent_state(
-	session_links: { task_format.SessionLink },
+	session_links: { task_body.SessionLink },
 	lane_name: string,
 	agent_by_session: { [string]: AgentSessionRuntime }
 ): (string?, number?, string?, number, { [string]: string })
@@ -571,7 +668,7 @@ local function resolve_card_agent_state(
 			if rt.state ~= "exited" then
 				live_count += 1
 			end
-			local rank = board_model.agent_state_urgency(rt.state)
+			local rank = const.agent_state_urgency(rt.state)
 			if rank > best_rank then
 				best_rank = rank
 				best_state = rt.state
@@ -587,7 +684,7 @@ local function resolve_card_agent_state(
 end
 
 local function build_card_projection(
-	bc: task_format.SourceTask,
+	bc: task_writeback.SourceTask,
 	lane_name: string,
 	today: string,
 	agent_by_session: { [string]: AgentSessionRuntime }
@@ -606,13 +703,13 @@ local function build_card_projection(
 	local auto_start_time = bc.auto_start_time
 	local is_done = (eff_lane == "Done")
 
-	local session_links: { task_format.SessionLink }
+	local session_links: { task_body.SessionLink }
 	local branches: { string }
 	if bc.body == "" then
 		session_links = {}
 		branches = {}
 	else
-		session_links, branches = task_format.extract_links_and_branches(bc.body)
+		session_links, branches = task_body.extract_links_and_branches(bc.body)
 	end
 	local is_hard_due = due ~= nil and due <= today
 	local overdue_days = if (not is_done) and is_hard_due and due ~= nil
@@ -663,7 +760,7 @@ local function build_card_projection(
 end
 
 local function collect_source_cards(
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	today: string,
 	agent_by_session: { [string]: AgentSessionRuntime }
 ): ({ [string]: CardProjection }, { CardProjection }, number, number, number)
@@ -711,7 +808,7 @@ local function collect_hard_deadlines(all_cards: { CardProjection }, show_done: 
 			table.insert(out, c)
 		end
 	end
-	table.sort(out, task_format.compare_cards)
+	table.sort(out, board_model.compare_cards)
 	return out
 end
 
@@ -1017,7 +1114,7 @@ local function build_date_buckets(
 end
 
 function board_model.project(
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	layout: LayoutData,
 	opts: ProjectOptions
 ): BoardProjection

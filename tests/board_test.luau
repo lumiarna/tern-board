@@ -25,7 +25,8 @@ local source_sync = require("../lib/app/source_sync")
 local state = require("../lib/domain/state")
 local store = require("../lib/infra/fs/store")
 local system = require("../lib/infra/platform/system")
-local task_format = require("../lib/domain/task_format")
+local task_body = require("../lib/domain/task_body")
+local task_writeback = require("../lib/domain/task_writeback")
 local text = require("../lib/domain/text")
 local worktree = require("../lib/infra/worktree/worktree")
 
@@ -105,9 +106,9 @@ local function tree_text(root: any): string
 end
 
 -- 将外部 Markdown 笔记文本直接解析为 `src_map`（唯一事实源模型）
-local function parse_note_to_src_map(note_md: string, note_path: string?): { [string]: task_format.SourceTask }
-	local tasks = task_format.parse_source_tasks(note_md, note_path or "/tmp/demo/notes/Tasks.md")
-	local map: { [string]: task_format.SourceTask } = {}
+local function parse_note_to_src_map(note_md: string, note_path: string?): { [string]: task_writeback.SourceTask }
+	local tasks = task_writeback.parse_source_tasks(note_md, note_path or "/tmp/demo/notes/Tasks.md")
+	local map: { [string]: task_writeback.SourceTask } = {}
 	local anon_idx = 0
 	for _, st in ipairs(tasks) do
 		if st.id_key ~= nil and st.id_key ~= "" then
@@ -171,7 +172,7 @@ type HostHarness = {
 	layout_path: string,
 	opened_urls: { string },
 	renders: { [number]: number },
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	mutate_calls: { MutateCall },
 	batch_calls: { BatchCall },
 	delete_calls: { DeleteCall },
@@ -184,7 +185,7 @@ type HostHarness = {
 	last_proc_argv: () -> { string }?,
 	proc_run_count: () -> number,
 	set_snapshot_meta: (patch: { [string]: any }) -> (),
-	set_src_map: (next_map: { [string]: task_format.SourceTask }) -> (),
+	set_src_map: (next_map: { [string]: task_writeback.SourceTask }) -> (),
 	set_mutate_override: (
 		fn: ((pid: string, root: string?, id_key: string, patch: source_sync.CardMutationPatch) -> board_host_sync.DirectMutateResult)?
 	) -> (),
@@ -201,14 +202,14 @@ type HostHarness = {
 }
 
 local function apply_patch_to_task(
-	st: task_format.SourceTask,
+	st: task_writeback.SourceTask,
 	patch: source_sync.CardMutationPatch
 ): (boolean, string?, boolean?)
 	if patch.expected_clean_title ~= nil and st.clean_title ~= patch.expected_clean_title then
 		return false, "外部已修改标题（CAS 冲突）", true
 	end
 	if patch.expected_notes ~= nil then
-		local cur_notes = if st.body ~= "" then task_format.parse_body_metadata(st.body).notes else ""
+		local cur_notes = if st.body ~= "" then task_body.parse_body_metadata(st.body).notes else ""
 		if cur_notes ~= patch.expected_notes then
 			return false, "外部已修改备注（CAS 冲突）", true
 		end
@@ -271,14 +272,14 @@ local function apply_patch_to_task(
 		st.tags = next_tags
 	end
 	if patch.notes ~= nil then
-		local meta = if st.body ~= "" then task_format.parse_body_metadata(st.body) else task_format.parse_body_metadata("")
+		local meta = if st.body ~= "" then task_body.parse_body_metadata(st.body) else task_body.parse_body_metadata("")
 		meta.notes = patch.notes
-		st.body = task_format.render_body_metadata(meta)
+		st.body = task_body.render_body_metadata(meta)
 	end
 	return true, nil, false
 end
 
-local function collect_tags_from_src_map(src_map: { [string]: task_format.SourceTask }): { string }
+local function collect_tags_from_src_map(src_map: { [string]: task_writeback.SourceTask }): { string }
 	local seen: { [string]: boolean } = {}
 	local out: { string } = {}
 	for _, st in pairs(src_map) do
@@ -302,7 +303,7 @@ local function with_host_env(
 	initial_meta: { [string]: any }?
 )
 	pcall(tern.fs.mkdir, dir)
-	local pid = paths.compute_pid(dir)
+	local pid = path_util.compute_pid(dir)
 	local lpath = paths.layout_path(pid)
 	local vprefs_path = paths.board_view_prefs_path()
 	pcall(tern.fs.remove, lpath)
@@ -314,12 +315,10 @@ local function with_host_env(
 	local prev_sha256 = (tern :: any).sha256
 	local prev_timer = (tern :: any).timer
 	local prev_process = (tern :: any).process
-	local prev_view_prefs = tern.kv.get(const.KV_BOARD_VIEW_PREFS)
 	local prev_cmd = tern.kv.get(const.KV_BOARD_CMD)
 	local prev_agent = tern.kv.get(const.KV_BOARD_AGENT_STATE)
 	local prev_panes = tern.kv.get(const.KV_BOARD_PANES)
 	local prev_selections = tern.kv.get(const.KV_BOARD_SELECTIONS)
-	tern.kv.set(const.KV_BOARD_VIEW_PREFS, nil)
 	tern.kv.set(const.KV_BOARD_CMD, nil)
 	tern.kv.set(const.KV_BOARD_AGENT_STATE, nil)
 	tern.kv.set(const.KV_BOARD_PANES, nil)
@@ -376,7 +375,7 @@ local function with_host_env(
 		end,
 	}
 	;(tern :: any).sha256 = function(s: string): string
-		return tostring(#s) .. ":" .. paths.djb2_hex(s)
+		return tostring(#s) .. ":" .. path_util.djb2_hex(s)
 	end
 	;(tern :: any).timer = function(ms: number, cb: () -> ())
 		table.insert(timer_queue, { ms = ms, fn = cb })
@@ -397,7 +396,6 @@ local function with_host_env(
 		data_dir = paths.data_dir,
 		kv_get = store.kv_get,
 		kv_set = store.kv_set,
-		kv_upsert_bounded = store.kv_upsert_bounded,
 		read_text = store.read_text,
 		decode_json_raw = store.decode_json_raw,
 		read_json = store.read_json,
@@ -634,7 +632,7 @@ local function with_host_env(
 				end
 				rev += 1
 			end,
-			set_src_map = function(next_map: { [string]: task_format.SourceTask })
+			set_src_map = function(next_map: { [string]: task_writeback.SourceTask })
 				src_map = next_map
 				rev += 1
 			end,
@@ -662,7 +660,6 @@ local function with_host_env(
 	;(tern :: any).sha256 = prev_sha256
 	;(tern :: any).timer = prev_timer
 	;(tern :: any).process = prev_process
-	tern.kv.set(const.KV_BOARD_VIEW_PREFS, prev_view_prefs)
 	tern.kv.set(const.KV_BOARD_CMD, prev_cmd)
 	tern.kv.set(const.KV_BOARD_AGENT_STATE, prev_agent)
 	tern.kv.set(const.KV_BOARD_PANES, prev_panes)
@@ -1040,9 +1037,9 @@ test("in-block task editor calls mutate_card_direct & delete_card_direct, passes
 		)
 
 		-- 5d. 模拟外部并发修改备注 -> 触发 CAS 冲突 -> 自动刷新为外部最新备注并弹警告 Toast
-		local ext_meta = task_format.parse_body_metadata(h.src_map["a1"].body)
+		local ext_meta = task_body.parse_body_metadata(h.src_map["a1"].body)
 		ext_meta.notes = "外部 Obsidian 改写的备注"
-		h.src_map["a1"].body = task_format.render_body_metadata(ext_meta)
+		h.src_map["a1"].body = task_body.render_body_metadata(ext_meta)
 		h.def.event(st, { ev = "edit", key = "editor-notes-editor", from = 0, to = text.utf16_len("新备注内容"), text = "本地冲突备注" }, cx)
 		h.drain_timers()
 		equal(ed.notes_text, "外部 Obsidian 改写的备注", "notes refreshed to disk truth on CAS conflict")
@@ -1071,7 +1068,7 @@ test("in-block task editor calls mutate_card_direct & delete_card_direct, passes
 				pid = h.pid,
 				op = "open_editor",
 				id_key = "a2",
-				seq = 1,
+				cmd_id = "test-5f:1",
 			},
 		}, nil)
 		equal(delivered, true, "open_editor command delivered to live pane")
@@ -1840,7 +1837,7 @@ test("start-session shows busy loading state on card and editor, blocks duplicat
 	pcall(tern.fs.mkdir, data_dir)
 
 	local notes_path = root_dir .. "/notes/Tasks.md"
-	local task_a1: task_format.SourceTask = {
+	local task_a1: task_writeback.SourceTask = {
 		path = notes_path,
 		line = 1,
 		end_line = 1,
@@ -1874,7 +1871,7 @@ test("start-session shows busy loading state on card and editor, blocks duplicat
 		on_completion = nil,
 		tags = {},
 	}
-	local src_map: { [string]: task_format.SourceTask } = { a1 = task_a1 }
+	local src_map: { [string]: task_writeback.SourceTask } = { a1 = task_a1 }
 	tern.fs.write(
 		root_dir .. "/.tern/board.json",
 		'{"sync":{"scan_paths":["notes"],"inbox_path":"notes/Tasks.md"}}\n'
@@ -1884,12 +1881,10 @@ test("start-session shows busy loading state on card and editor, blocks duplicat
 	local orig_timer = t_any.timer
 	local orig_now = t_any.now
 	local orig_pane = t_any.pane
-	local prev_kv_prefs = tern.kv.get(const.KV_BOARD_VIEW_PREFS)
 	local prev_kv_cmd = tern.kv.get(const.KV_BOARD_CMD)
 	local prev_kv_agent = tern.kv.get(const.KV_BOARD_AGENT_STATE)
 	local prev_kv_panes = tern.kv.get(const.KV_BOARD_PANES)
 	local prev_kv_sel = tern.kv.get(const.KV_BOARD_SELECTIONS)
-	tern.kv.set(const.KV_BOARD_VIEW_PREFS, nil)
 	tern.kv.set(const.KV_BOARD_CMD, nil)
 	tern.kv.set(const.KV_BOARD_AGENT_STATE, nil)
 	tern.kv.set(const.KV_BOARD_PANES, nil)
@@ -1914,7 +1909,6 @@ test("start-session shows busy loading state on card and editor, blocks duplicat
 		data_dir = function(): string return data_dir end,
 		kv_get = store.kv_get,
 		kv_set = store.kv_set,
-		kv_upsert_bounded = store.kv_upsert_bounded,
 		read_text = store.read_text,
 		decode_json_raw = store.decode_json_raw,
 		read_json = store.read_json,
@@ -1997,7 +1991,7 @@ test("start-session shows busy loading state on card and editor, blocks duplicat
 				pid = st.pid,
 				op = "start_session_done",
 				id_key = "a1",
-				seq = 1,
+				cmd_id = "test-start-ack:1",
 			},
 		}, nil)
 		equal(delivered, true, "start_session_done delivered to peer")
@@ -2022,7 +2016,6 @@ test("start-session shows busy loading state on card and editor, blocks duplicat
 	t_any.timer = orig_timer
 	t_any.now = orig_now
 	t_any.pane = orig_pane
-	tern.kv.set(const.KV_BOARD_VIEW_PREFS, prev_kv_prefs)
 	tern.kv.set(const.KV_BOARD_CMD, prev_kv_cmd)
 	tern.kv.set(const.KV_BOARD_AGENT_STATE, prev_kv_agent)
 	tern.kv.set(const.KV_BOARD_PANES, prev_kv_panes)
@@ -2660,7 +2653,7 @@ test("R-04 回归：编辑层备注输入尾换行或空行段落连续自动保
 		local files: { [string]: string } = { [note_path] = initial_md }
 		local proj = state_mod.new_project_state({
 			root = dir,
-			pid = paths.compute_pid(dir),
+			pid = path_util.compute_pid(dir),
 			scan_paths = { dir },
 			inbox_path = note_path,
 			default_tag = nil,
@@ -2687,7 +2680,7 @@ test("R-04 回归：编辑层备注输入尾换行或空行段落连续自动保
 				return "2026-12-23"
 			end,
 		}
-		local parsed = task_format.parse_source_tasks(initial_md, note_path, nil)
+		local parsed = task_writeback.parse_source_tasks(initial_md, note_path, nil)
 		source_sync.commit_full_scan(proj, parsed, proj.epoch, nil, cb)
 		h.src_map["n1"] = proj.src_map["n1"]
 
@@ -2775,7 +2768,7 @@ test("source_sync.merge_cards merges same-file atomically, cross-file safely, bl
 		local write_counts: { [string]: number } = {}
 		local proj = state_mod.new_project_state({
 			root = "/tmp/tern-merge-unit",
-			pid = paths.compute_pid("/tmp/tern-merge-unit"),
+			pid = path_util.compute_pid("/tmp/tern-merge-unit"),
 			scan_paths = { "/tmp/tern-merge-unit" },
 			inbox_path = "/tmp/tern-merge-unit/same.md",
 			default_tag = nil,
@@ -2816,9 +2809,9 @@ test("source_sync.merge_cards merges same-file atomically, cross-file safely, bl
 				return "2026-12-23"
 			end,
 		}
-		local all_parsed: { task_format.SourceTask } = {}
+		local all_parsed: { task_writeback.SourceTask } = {}
 		for p, c in pairs(files) do
-			for _, t in ipairs(task_format.parse_source_tasks(c, p, nil)) do
+			for _, t in ipairs(task_writeback.parse_source_tasks(c, p, nil)) do
 				table.insert(all_parsed, t)
 			end
 		end
@@ -2855,11 +2848,11 @@ test("source_sync.merge_cards merges same-file atomically, cross-file safely, bl
 	equal(m2.start_date, "2026-12-24", "missing target start_date filled from source")
 	equal(m2.scheduled, "2026-12-23", "existing target scheduled preserved over source")
 	equal(table.concat(m2.tags, ","), "shared,Beta,Alpha", "tags merged with case-insensitive dedup")
-	local m2_meta = task_format.parse_body_metadata(m2.body)
+	local m2_meta = task_body.parse_body_metadata(m2.body)
 	equal(m2_meta.notes, "目标原有备注\n- 源任务 A\n源备注第一行", "source title bullet and notes appended to target notes")
 	equal(#m2_meta.session_links, 3, "session links merged and deduplicated")
 	equal(m2_meta.missing_session_warnings, 0, "source missing-session warning not copied")
-	local m2_branches = task_format.extract_worktree_branches(m2.body)
+	local m2_branches = task_body.extract_worktree_branches(m2.body)
 	equal(#m2_branches, 2, "inline and standalone worktree branches preserved")
 	equal(files1[p1]:find("🆔 M1", 1, true), nil, "M1 line removed from disk file")
 	assert(proj1.src_map["m3"] ~= nil and proj1.src_map["m3"].line > m2.line, "trailing task M3 line number refreshed")
@@ -2902,10 +2895,11 @@ test("source_sync.merge_cards merges same-file atomically, cross-file safely, bl
 		collect_linked_session_ids = function(p: any)
 			return source_sync.collect_linked_session_ids(p)
 		end,
-		mutate_card = function()
-			return false, "unused"
-		end,
-	} :: any)
+		mutate_card_async = prev_app_ports.mutate_card_async,
+		get_card_detail_async = prev_app_ports.get_card_detail_async,
+		build_omp_start_command = prev_app_ports.build_omp_start_command,
+		kv_get = prev_app_ports.kv_get,
+	})
 	agent_probe.revalidate_linked_agent_panes(fake_win_cx :: any)
 	equal(command_env.panes.linked_task_by_pane[8901], "M2", "live Agent Pane linked_task_by_pane migrated from M1 to M2")
 	state_mod.projects_by_pid[proj1.cfg.pid] = prev_proj_entry

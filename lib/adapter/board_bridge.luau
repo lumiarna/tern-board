@@ -48,7 +48,6 @@ function board_bridge.push_board_cmd(
 		pid = pid,
 		op = cmd.op,
 		id_key = cmd.id_key:lower(),
-		seq = board_cmd_seq,
 		cmd_id = board_cmd_instance_id .. ":" .. tostring(board_cmd_seq),
 		issued_wall_ms = wall_ms,
 	}
@@ -273,7 +272,7 @@ local function find_existing_board_pane(cx: WindowCx, project_pid: string, proje
 				or (type(p.cwd) == "string" and text.trim(p.cwd) ~= "")
 			local matched = if has_kv_or_cwd
 				then status.is_project_board_pane(p :: any, project_pid, project_root, pane_pids)
-				elseif type(p.title) == "string" then (p.title == "看板" or p.title == "Board")
+				elseif type(p.title) == "string" then (p.title == "看板")
 				else true
 			if matched then
 				return p.pane

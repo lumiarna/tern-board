@@ -7,6 +7,7 @@ local agent_probe = require("./infra/agent/agent_probe")
 local cmd_ports = require("./app/cmd_ports")
 local command_env = require("./infra/host/command_env")
 local draft = require("./app/draft")
+local git_worktree = require("./infra/worktree/git_worktree")
 local id_allocator = require("./domain/id_allocator")
 local omp = require("./infra/agent/omp")
 local board_bridge = require("./adapter/board_bridge")
@@ -51,7 +52,7 @@ local function make_source_sync_runtime(): source_sync.SourceSyncRuntime
 		end,
 		is_existing_dir = paths.is_existing_dir,
 		read_file = store.read_text,
-		write_markdown = store.write_markdown,
+		write_markdown = store.write_text_existing_parent,
 		kv_get = store.kv_get,
 		kv_set = store.kv_set,
 		toast = function(level: ToastLevel, title: string, detail: string, cx: WindowCx?)
@@ -129,11 +130,11 @@ local function make_cmd_ports(sys: system.SystemGateway): cmd_ports.CmdPorts
 			exec_wt_streaming = worktree.exec_wt_streaming,
 			parse_wt_create_result = worktree.parse_wt_create_result,
 			is_branch_already_exists = worktree.is_branch_already_exists,
-			is_path_inside_worktree = worktree.is_path_inside_worktree,
+			is_path_inside_worktree = path_util.is_path_inside_dir,
 			is_main_worktree = worktree.is_main_worktree,
-			list_repo_worktrees = worktree.list_repo_worktrees,
-			inspect_cwd = worktree.inspect_cwd,
-			resolve_dir_for_branch = worktree.resolve_dir_for_branch,
+			list_repo_worktrees = git_worktree.list_repo_worktrees,
+			inspect_cwd = git_worktree.inspect_cwd,
+			resolve_dir_for_branch = git_worktree.resolve_dir_for_branch,
 			merge_worktree_for_card = worktree.merge_worktree_for_card,
 			parse_wt_merge_result = worktree.parse_wt_merge_result,
 			load_pending_merges = worktree.load_pending_merges,
@@ -232,7 +233,6 @@ function bootstrap.install_runtime_ports()
 	scanner.set_runtime(make_scanner_runtime(sys))
 	command_env.set_app_ports({
 		collect_linked_session_ids = sync_client.collect_linked_session_ids,
-		mutate_card = source_sync.mutate_card,
 		mutate_card_async = sync_client.mutate_card,
 		get_card_detail_async = sync_client.get_card_detail,
 		build_omp_start_command = omp.build_omp_start_command,
@@ -272,7 +272,7 @@ function bootstrap.install_runtime_ports()
 			if miss_until ~= nil and now < miss_until then
 				return false
 			end
-			local entry = worktree.inspect_cwd(norm, command_env.fs_exists(), command_env.fs_read())
+			local entry = git_worktree.inspect_cwd(norm, command_env.fs_exists(), command_env.fs_read())
 			if entry ~= nil then
 				probe_wt_miss_until[key] = nil
 				worktree_index.upsert(state.worktree_index, entry)

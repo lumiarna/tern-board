@@ -38,18 +38,12 @@ function paths.set_home(home: string)
 	end
 end
 
-paths.normalize = path_util.normalize
-paths.parent_dir = path_util.parent_dir
-paths.is_root = path_util.is_root
-paths.djb2_hex = path_util.djb2_hex
-paths.compute_pid = path_util.compute_pid
-
 -- 仅检查 `<cwd>/.tern/board.json`（不回溯父目录）。
 function paths.has_config_in_cwd(cwd: string, fs_exists: ((string) -> boolean)?): boolean
 	if cwd == "" then
 		return false
 	end
-	local norm = paths.normalize(cwd)
+	local norm = path_util.normalize(cwd)
 	if norm == "" or norm == "." or path_util.is_root(norm) then
 		return false
 	end
@@ -64,14 +58,14 @@ end
 
 function paths.find_project_in_cwd(cwd: string, fs_exists: ((string) -> boolean)?): string?
 	if paths.has_config_in_cwd(cwd, fs_exists) then
-		return paths.normalize(cwd)
+		return path_util.normalize(cwd)
 	end
 	return nil
 end
 
 function paths.data_dir(): string
 	if tern and tern.plugin and tern.plugin.data then
-		return paths.normalize(tern.plugin.data)
+		return path_util.normalize(tern.plugin.data)
 	end
 	return ".tern-board-data"
 end
@@ -98,7 +92,7 @@ end
 
 
 function paths.is_existing_dir(path: string): boolean
-	local norm = paths.normalize(path)
+	local norm = path_util.normalize(path)
 	if norm == "" then
 		return false
 	end

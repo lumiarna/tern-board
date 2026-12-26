@@ -3,14 +3,13 @@
 
 local agent_probe = require("../lib/infra/agent/agent_probe")
 local command_env = require("../lib/infra/host/command_env")
-local commands = require("../lib/adapter/commands")
 local config = require("../lib/domain/config")
 local draft = require("../lib/app/draft")
 local omp = require("../lib/infra/agent/omp")
 local source_sync = require("../lib/app/source_sync")
 local state = require("../lib/domain/state")
 local task_body = require("../lib/domain/task_body")
-local task_format = require("../lib/domain/task_format")
+local task_writeback = require("../lib/domain/task_writeback")
 
 local cases = 0
 
@@ -54,9 +53,9 @@ test("omp.find_new_session_file respects allow_fallback=false and only returns m
 	local none_found = omp.find_new_session_file(sdir, {}, "A360", fs_list, fs_read, tern.json.decode, false)
 	equal(none_found, nil, "allow_fallback=false skips markerless file")
 
-	-- Default allow_fallback (nil) still returns fallback for compatibility
-	local fb_found = omp.find_new_session_file(sdir, {}, "A360", fs_list, fs_read, tern.json.decode)
-	assert(fb_found ~= nil, "default allow_fallback returns fallback")
+	-- Explicit allow_fallback = true returns fallback
+	local fb_found = omp.find_new_session_file(sdir, {}, "A360", fs_list, fs_read, tern.json.decode, true)
+	assert(fb_found ~= nil, "explicit allow_fallback=true returns fallback")
 	if fb_found then
 		equal(fb_found.session_id, sid_no_marker, "fallback returned markerless session")
 		equal(fb_found.matched_by_marker, false, "matched_by_marker is false on fallback")
@@ -127,7 +126,7 @@ test("SM05 slow first write + concurrent fast pane in same cwd never steals sibl
 	local cfg = config.load_config(tmp_root, "/tmp", tern.fs.read, tern.json.decode)
 	assert(cfg ~= nil, "config loaded")
 	local proj = state.new_project_state(cfg :: any)
-	local parsed = task_format.parse_source_tasks(
+	local parsed = task_writeback.parse_source_tasks(
 		tern.fs.read(note_path),
 		note_path,
 		(cfg :: any).default_tag_key,
@@ -264,7 +263,7 @@ test("SM05 slow first write + concurrent fast pane in same cwd never steals sibl
 
 	command_env.panes:unbind_agent_pane_by_pane(slow_pane)
 	command_env.panes:clear_omp_agent_pane(slow_pane)
-	commands.forget_agent_pane_probe(slow_pane)
+	agent_probe.forget_agent_pane_probe(slow_pane)
 	state.projects_by_pid[proj.cfg.pid] = nil
 	state.projects_by_root[proj.cfg.root] = nil
 	if prev_hooks then
@@ -503,8 +502,8 @@ test("R-23: agent_probe preserves pending session bind across async writeback an
 			end
 			return {}, {}
 		end,
-		mutate_card = prev_ports.mutate_card,
 		mutate_card_async = prev_ports.mutate_card_async,
+		get_card_detail_async = prev_ports.get_card_detail_async,
 		build_omp_start_command = prev_ports.build_omp_start_command,
 		kv_get = prev_ports.kv_get,
 	})

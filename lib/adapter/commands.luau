@@ -1,5 +1,5 @@
 --!strict
--- Layer 4: 5 条 Palette 命令注册入口与对外兼容门面（严禁注册独立 sync / link-session / unlink-session / start-session / open-session）。
+-- Layer 4: 5 条 Palette 命令注册入口、项目同步与冲突修复编排（严禁注册独立 sync / link-session / unlink-session / start-session / open-session）。
 
 local cmd_ports = require("../app/cmd_ports")
 local cmd_session = require("../app/cmd_session")
@@ -15,77 +15,6 @@ local status = require("../domain/status")
 local sync_client = require("./sync_client")
 
 local commands = {}
-
-export type OrchestratorHooks = cmd_ports.OrchestratorHooksPort
-
-function commands.set_hooks(hooks: OrchestratorHooks?)
-	cmd_ports.host().set_hooks(hooks)
-end
-
-function commands.sync_agent_tab_colors(cx: WindowCx?)
-	cmd_ports.host().sync_agent_tab_colors(cx)
-end
-
-commands.prompt_and_pick_omp_session = cmd_session.prompt_and_pick_omp_session
-
-function commands.forget_agent_pane_probe(pane_id: number)
-	cmd_ports.agent().forget_agent_pane_probe(pane_id)
-end
-
-function commands.revalidate_linked_agent_panes(cx: WindowCx?)
-	cmd_ports.agent().revalidate_linked_agent_panes(cx)
-end
-
-function commands.probe_all_agent_pane_links(cx: WindowCx?, force: boolean?)
-	cmd_ports.agent().probe_all_agent_pane_links(cx, force)
-end
-
-function commands.probe_agent_pane_link(cx: WindowCx, pane_id: number, force: boolean?)
-	cmd_ports.agent().probe_agent_pane_link(cx, pane_id, force)
-end
-
-function commands.probe_draft_pane_session(cx: WindowCx?, pane_id: number)
-	cmd_ports.agent().probe_draft_pane_session(cx, pane_id)
-end
-
-commands.resume_wt_merge_from_exit = cmd_worktree_merge.resume_wt_merge_from_exit
-
-local function with_resolved_task(
-	cx: WindowCx,
-	proj: state.ProjectState,
-	id_key: string,
-	action: (active_cx: WindowCx, norm_key: string, snap: cmd_ports.CardSnapshot) -> ()
-)
-	cmd_ports.host().resolve_card_snapshot_by_id_async(proj, id_key, cx, function(norm_key, snap, _src, next_cx)
-		local active_cx = next_cx or cx
-		if not norm_key or not snap then
-			active_cx:toast("error", "未找到任务", id_key:upper())
-			return
-		end
-		action(active_cx, norm_key, snap)
-	end)
-end
-
-function commands.start_session_for_task(cx: WindowCx, proj: state.ProjectState, id_key: string)
-	with_resolved_task(cx, proj, id_key, function(active_cx, norm_key, snap)
-		cmd_session.start_session_for_card(active_cx, proj, norm_key, snap)
-		board_bridge.publish_agent_states(active_cx)
-	end)
-end
-
-function commands.start_worktree_for_task(cx: WindowCx, proj: state.ProjectState, id_key: string)
-	with_resolved_task(cx, proj, id_key, function(active_cx, norm_key, snap)
-		cmd_worktree_create.start_worktree_for_card(active_cx, proj, norm_key, snap)
-		board_bridge.publish_agent_states(active_cx)
-	end)
-end
-
-function commands.open_session_for_task(cx: WindowCx, proj: state.ProjectState, id_key: string, target_sid: string?)
-	with_resolved_task(cx, proj, id_key, function(active_cx, norm_key, snap)
-		cmd_session.open_session_for_card(active_cx, proj, norm_key, snap, target_sid)
-		board_bridge.publish_agent_states(active_cx)
-	end)
-end
 
 -- 合并打开「看板」（board.main Block）：
 -- - 已配置项目：打开看板并按需触发外部 Markdown 扫描；

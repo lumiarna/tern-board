@@ -215,7 +215,7 @@ local function reconstruct_candidates_by_ids(
 end
 
 local function priority_spec_to_value(spec: string): string?
-	return if spec == "__clear__" or spec == "" then nil else spec
+	return if spec == "clear" then nil else spec
 end
 
 local function clone_undo_snapshot(raw: any): host_sync.AiUndoSnapshot?
@@ -540,7 +540,7 @@ function M.apply_ai_plan(st: BlockState, cx: BlockCx)
 		else nil
 
 	-- 应用或重试前先同步最新盘面，跳过磁盘上已达目标优先级的条目（幂等支持部分成功/延迟落盘后重试）
-	host_sync.reload_from_disk(st, true)
+	host_sync.reload_from_memory(st, true)
 
 	local md_items: { { id: string, priority: string, expected_priority: string? } } = {}
 	local undo_entries: { host_sync.AiUndoEntry } = {}
@@ -550,8 +550,8 @@ function M.apply_ai_plan(st: BlockState, cx: BlockCx)
 		if it.selected and it.changed then
 			selected_changed += 1
 			local disk_p, found = host_sync.read_task_priority(st.src_map, it.id_key)
-			local prev_spec = if disk_p ~= nil then disk_p else "__clear__"
-			local applied_spec = if it.proposed_priority ~= nil then it.proposed_priority else "__clear__"
+			local prev_spec = if disk_p ~= nil then disk_p else "clear"
+			local applied_spec = if it.proposed_priority ~= nil then it.proposed_priority else "clear"
 			if not (found and disk_p == it.proposed_priority) then
 				table.insert(md_items, {
 					id = it.id_key,
@@ -631,7 +631,7 @@ function M.apply_ai_plan(st: BlockState, cx: BlockCx)
 		table.insert(updates, {
 			id_key = item.id,
 			patch = {
-				priority = if item.priority == "__clear__" then false else item.priority,
+				priority = if item.priority == "clear" then false else item.priority,
 			},
 		})
 	end
@@ -686,7 +686,7 @@ function M.undo_last_ai_apply(st: BlockState, cx: BlockCx)
 		return
 	end
 
-	host_sync.reload_from_disk(st, true)
+	host_sync.reload_from_memory(st, true)
 
 	local revert_items: { { id: string, priority: string, expected_priority: string? } } = {}
 	local pre_skipped_md = 0
@@ -751,12 +751,12 @@ function M.undo_last_ai_apply(st: BlockState, cx: BlockCx)
 	for _, item in ipairs(revert_items) do
 		local exp_p: (string | false)? = nil
 		if item.expected_priority ~= nil then
-			exp_p = if item.expected_priority == "__clear__" then false else item.expected_priority
+			exp_p = if item.expected_priority == "clear" then false else item.expected_priority
 		end
 		table.insert(updates, {
 			id_key = item.id,
 			patch = {
-				priority = if item.priority == "__clear__" then false else item.priority,
+				priority = if item.priority == "clear" then false else item.priority,
 				expected_priority = exp_p,
 			},
 		})

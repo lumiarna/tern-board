@@ -12,6 +12,7 @@ local id_allocator = require("../lib/domain/id_allocator")
 local state = require("../lib/domain/state")
 local status = require("../lib/domain/status")
 local store = require("../lib/infra/fs/store")
+local text = require("../lib/domain/text")
 local worktree_index = require("../lib/domain/worktree_index")
 
 local cases = 0
@@ -241,17 +242,17 @@ end)
 
 -- 5. `match_tag_filter`（Task-Board 层级 `#tag/...` 与 `*` 通配符）
 test("match_tag_filter 支持精确、层级 #tag/sub 与 * 通配符匹配", function()
-	equal(config.match_tag_filter("tern-board", { "tern-board" }), true, "exact tag match")
-	equal(config.match_tag_filter("#tern-board", { "Tern-Board/v2/ui" }), true, "hierarchical child tag match")
-	equal(config.match_tag_filter("tern-board", { "tern-board2" }), false, "prefix without slash does not match")
-	equal(config.match_tag_filter("tern-board", { "other/tern-board" }), false, "different root tag does not match")
+	equal(text.match_tag_filter("tern-board", { "tern-board" }), true, "exact tag match")
+	equal(text.match_tag_filter("#tern-board", { "Tern-Board/v2/ui" }), true, "hierarchical child tag match")
+	equal(text.match_tag_filter("tern-board", { "tern-board2" }), false, "prefix without slash does not match")
+	equal(text.match_tag_filter("tern-board", { "other/tern-board" }), false, "different root tag does not match")
 
-	equal(config.match_tag_filter("tern*", { "tern-board" }), true, "trailing wildcard matches >=1 suffix chars")
-	equal(config.match_tag_filter("tern*", { "tern" }), false, "trailing wildcard * (.+) does not match 0 suffix chars")
-	equal(config.match_tag_filter("*board", { "my-board" }), true, "leading wildcard matches")
-	equal(config.match_tag_filter("*board", { "board" }), false, "leading wildcard * (.+) does not match 0 prefix chars")
-	equal(config.match_tag_filter("dev/*/frontend", { "dev/team-a/frontend" }), true, "middle wildcard matches")
-	equal(config.match_tag_filter("dev/*/frontend", { "dev/team-a/backend" }), false, "non-matching wildcard rejected")
+	equal(text.match_tag_filter("tern*", { "tern-board" }), true, "trailing wildcard matches >=1 suffix chars")
+	equal(text.match_tag_filter("tern*", { "tern" }), false, "trailing wildcard * (.+) does not match 0 suffix chars")
+	equal(text.match_tag_filter("*board", { "my-board" }), true, "leading wildcard matches")
+	equal(text.match_tag_filter("*board", { "board" }), false, "leading wildcard * (.+) does not match 0 prefix chars")
+	equal(text.match_tag_filter("dev/*/frontend", { "dev/team-a/frontend" }), true, "middle wildcard matches")
+	equal(text.match_tag_filter("dev/*/frontend", { "dev/team-a/backend" }), false, "non-matching wildcard rejected")
 end)
 
 -- 6. `id_allocator` 与 `store`（全局单调 ID 分配、持久化端口、JSON 损坏备份与父目录守卫）
@@ -317,16 +318,16 @@ test("id_allocator 与 store 支持全局单调 ID 分配、.corrupt 隔离与�
 	equal((reloaded :: any).hello, "world", "json field preserved")
 	equal((reloaded :: any).format, store.FORMAT, "format version stamped")
 
-	-- store.write_markdown 父目录不存在时拒绝写入且不自动建目录（FM-4）
-	local ok_missing_parent, mp_err = store.write_markdown("/vault/missing/Inbox.md", "- [ ] A\n", nil, ops)
-	equal(ok_missing_parent, false, "write_markdown fails when parent dir missing")
+	-- store.write_text_existing_parent 父目录不存在时拒绝写入且不自动建目录（FM-4）
+	local ok_missing_parent, mp_err = store.write_text_existing_parent("/vault/missing/Inbox.md", "- [ ] A\n", ops)
+	equal(ok_missing_parent, false, "write_text_existing_parent fails when parent dir missing")
 	assert(mp_err ~= nil, "missing parent returns error")
-	equal(existing_dirs["/vault/missing"], nil, "write_markdown does not auto mkdir missing parent")
+	equal(existing_dirs["/vault/missing"], nil, "write_text_existing_parent does not auto mkdir missing parent")
 	equal(files["/vault/missing/Inbox.md"], nil, "file not created when parent missing")
 
 	-- 父目录存在时允许创建新文件
-	local ok_present_parent, pp_err = store.write_markdown("/vault/Inbox.md", "- [ ] A\n", nil, ops)
-	equal(ok_present_parent, true, "write_markdown succeeds when parent dir exists: " .. tostring(pp_err))
+	local ok_present_parent, pp_err = store.write_text_existing_parent("/vault/Inbox.md", "- [ ] A\n", ops)
+	equal(ok_present_parent, true, "write_text_existing_parent succeeds when parent dir exists: " .. tostring(pp_err))
 	equal(files["/vault/Inbox.md"], "- [ ] A\n", "Inbox.md written")
 
 	-- id_allocator 通过 store.create_id_allocator_storage() 持久化 `<data>/next-id`
@@ -691,10 +692,10 @@ test("load_config 解析 sync.exclude_tags（数组、单字符串、去重、�
 	added_excl_cfg.exclude_tag_keys = { "wontfix" }
 	equal(config.configs_equal(base_cfg, added_excl_cfg), false, "adding exclude_tag_keys invalidates configs_equal")
 
-	equal(config.matches_sync_tag_filter(nil, { "archive", "someday/*" }, { "work" }), true, "non-excluded passes")
-	equal(config.matches_sync_tag_filter(nil, { "archive", "someday/*" }, { "work", "Archive/2026" }), false, "hierarchical exclude matches")
-	equal(config.matches_sync_tag_filter("work", { "work/icebox" }, { "work/ui" }), true, "included subtag passes")
-	equal(config.matches_sync_tag_filter("work", { "work/icebox" }, { "work/icebox" }), false, "excluded subtag rejected")
+	equal(text.matches_sync_tag_filter(nil, { "archive", "someday/*" }, { "work" }), true, "non-excluded passes")
+	equal(text.matches_sync_tag_filter(nil, { "archive", "someday/*" }, { "work", "Archive/2026" }), false, "hierarchical exclude matches")
+	equal(text.matches_sync_tag_filter("work", { "work/icebox" }, { "work/ui" }), true, "included subtag passes")
+	equal(text.matches_sync_tag_filter("work", { "work/icebox" }, { "work/icebox" }), false, "excluded subtag rejected")
 end)
 
 -- 9. Agent Tab 泳道着色同步、手动改色保护与分屏焦点优先级

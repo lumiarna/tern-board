@@ -33,7 +33,7 @@ export type AgentSessionPort<C> = {
 		fs_list: (string) -> { string },
 		fs_read: (string, number?) -> string,
 		json_decode: (string) -> any,
-		allow_fallback: boolean?
+		allow_fallback: boolean
 	) -> AgentSessionInfo?,
 	read_session_header: (
 		path: string,

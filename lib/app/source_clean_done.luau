@@ -3,7 +3,9 @@
 
 local const = require("../domain/const")
 local state = require("../domain/state")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
+local task_properties = require("../domain/task_properties")
+local task_writeback = require("../domain/task_writeback")
 local text = require("../domain/text")
 
 local source_clean_done = {}
@@ -94,7 +96,7 @@ local function default_clean_done_cutoff_date(today_override: string?): string
 end
 
 local function card_has_live_agent_pane(
-	meta: task_format.BodyMetadataModel,
+	meta: task_body.BodyMetadataModel,
 	is_session_live: ((string) -> boolean)?
 ): boolean
 	if not is_session_live then
@@ -135,7 +137,7 @@ local function build_clean_done_plan_from_src_map(
 
 	for _, id_key in ipairs(keys) do
 		local st = proj.src_map[id_key]
-		local completed = st.completed or task_format.parse_done_date_from_text(st.raw_text)
+		local completed = st.completed or task_properties.parse_done_date_from_text(st.raw_text)
 		if not completed or completed == "" then
 			plan.skipped_missing_date += 1
 		elseif completed > cutoff_date then
@@ -143,7 +145,7 @@ local function build_clean_done_plan_from_src_map(
 		elseif proj.duplicate_keys[id_key] == true then
 			plan.skipped_duplicate_id += 1
 		else
-			local meta = task_format.parse_body_metadata(st.body)
+			local meta = task_body.parse_body_metadata(st.body)
 			if card_has_live_agent_pane(meta, is_session_live) then
 				plan.skipped_live_pane += 1
 			elseif st.path == "" then
@@ -222,7 +224,7 @@ function source_clean_done.plan_clean_done_tasks(
 end
 
 local function is_disk_task_still_cleanable(
-	disk_task: task_format.SourceTask,
+	disk_task: task_writeback.SourceTask,
 	target: CleanDoneCardTarget,
 	cutoff_date: string,
 	is_session_live: ((string) -> boolean)?
@@ -230,11 +232,11 @@ local function is_disk_task_still_cleanable(
 	if disk_task.lane ~= "Done" then
 		return false
 	end
-	local completed = disk_task.completed or task_format.parse_done_date_from_text(disk_task.raw_text)
+	local completed = disk_task.completed or task_properties.parse_done_date_from_text(disk_task.raw_text)
 	if not completed or not text.is_valid_date_yyyy_mm_dd(completed) or completed > cutoff_date then
 		return false
 	end
-	local meta = task_format.parse_body_metadata(disk_task.body)
+	local meta = task_body.parse_body_metadata(disk_task.body)
 	if card_has_live_agent_pane(meta, is_session_live) then
 		return false
 	end
@@ -271,10 +273,10 @@ local function remove_source_group_tasks(
 	end
 
 	-- 磁盘级 TOCTOU 复核：重读磁盘后逐卡确认仍满足 Done + 合法 completed <= cutoff + 无活跃会话 + 未被并发改写
-	local updated, removed_count, _removed_keys, dup_keys, rejected_keys = task_format.remove_tasks_by_ids(
+	local updated, removed_count, _removed_keys, dup_keys, rejected_keys = task_writeback.remove_tasks_by_ids(
 		content,
 		id_keys,
-		function(disk_task: task_format.SourceTask): boolean
+		function(disk_task: task_writeback.SourceTask): boolean
 			local nk = if disk_task.id_key then disk_task.id_key:lower() else ""
 			local item = item_by_key[nk]
 			if item == nil then

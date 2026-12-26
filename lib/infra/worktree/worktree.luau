@@ -3,7 +3,6 @@
 -- (`Wt_None` | `Wt_Creating` | `Wt_Active` | `Wt_Merging` | `Wt_Conflict`)。
 
 local const = require("../../domain/const")
-local git_worktree = require("./git_worktree")
 local path_util = require("../../domain/path_util")
 local text = require("../../domain/text")
 
@@ -69,7 +68,6 @@ export type PendingWtMergeRecord = {
 	started_ms: number,
 	trigger_pane_id: number?,
 	trigger_session_id: string?,
-	session_ids: { string }?,
 	body_snapshot: string?,
 	branch_wt_paths: { [string]: string }?,
 }
@@ -342,11 +340,6 @@ function worktree.is_branch_already_exists(res: WtProcessResult): boolean
 	return lower:find("branch ", 1, true) ~= nil and lower:find("already exists", 1, true) ~= nil
 end
 
-worktree.is_path_inside_worktree = path_util.is_path_inside_dir
-worktree.list_repo_worktrees = git_worktree.list_repo_worktrees
-worktree.inspect_cwd = git_worktree.inspect_cwd
-worktree.resolve_dir_for_branch = git_worktree.resolve_dir_for_branch
-
 function worktree.is_main_worktree(
 	wt_path: string?,
 	base_cwd: string?,
@@ -359,7 +352,7 @@ function worktree.is_main_worktree(
 	if norm_wt == "" or norm_wt == "." or path_util.is_root(norm_wt) then
 		return false
 	end
-	if worktree.is_path_inside_worktree(base_cwd, norm_wt) then
+	if path_util.is_path_inside_dir(base_cwd, norm_wt) then
 		return true
 	end
 	if fs_exists ~= nil then

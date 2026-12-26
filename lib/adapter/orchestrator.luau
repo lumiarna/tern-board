@@ -5,7 +5,7 @@
 
 local cmd_auto_start = require("../app/cmd_auto_start")
 local cmd_ports = require("../app/cmd_ports")
-local commands = require("./commands")
+local cmd_worktree_merge = require("../app/cmd_worktree_merge")
 local config = require("../domain/config")
 local const = require("../domain/const")
 local draft = require("../app/draft")
@@ -175,7 +175,7 @@ local function create_draft_manager(): draft.DraftManager<state.ProjectState, Wi
 			is_pane_ready = orchestrator.is_omp_pane_ready,
 			probe_pane_session = function(pane_id: number, probe_cx: WindowCx?)
 				if probe_cx ~= nil then
-					commands.probe_draft_pane_session(probe_cx, pane_id)
+					cmd_ports.agent().probe_draft_pane_session(probe_cx, pane_id)
 				end
 			end,
 		},
@@ -746,7 +746,7 @@ local function schedule_revalidate_panes(timer_override: ((ms: number, fn: (cx: 
 			revalidate_pending_cx = target_cx
 			revalidate_trigger_proj = trigger_detail
 			run_timed_op("revalidate_panes", nil, nil, trigger_detail, function()
-				commands.revalidate_linked_agent_panes(target_cx)
+				cmd_ports.agent().revalidate_linked_agent_panes(target_cx)
 			end)
 			if my_gen == revalidate_gen then
 				revalidate_pending = false
@@ -757,7 +757,7 @@ local function schedule_revalidate_panes(timer_override: ((ms: number, fn: (cx: 
 		return
 	end
 	local target_cx = revalidate_pending_cx
-	commands.revalidate_linked_agent_panes(target_cx)
+	cmd_ports.agent().revalidate_linked_agent_panes(target_cx)
 	revalidate_pending = false
 	revalidate_pending_cx = nil
 	revalidate_trigger_proj = nil
@@ -1102,7 +1102,7 @@ local function probe_if_focused_omp_pane(cx: WindowCx, pane_id: number)
 		return cx.session:focused()
 	end)
 	if ok_f and focused == pane_id and cmd_ports.host().panes.omp_agent_panes[pane_id] == true then
-		commands.probe_agent_pane_link(cx, pane_id)
+		cmd_ports.agent().probe_agent_pane_link(cx, pane_id)
 	end
 end
 
@@ -1123,10 +1123,10 @@ function orchestrator.on_focus(ev: FocusEvent, cx: WindowCx)
 			refresh_chrome()
 		end
 		if cmd_ports.host().panes.omp_agent_panes[ev.pane] == true then
-			commands.probe_agent_pane_link(cx, ev.pane, true)
+			cmd_ports.agent().probe_agent_pane_link(cx, ev.pane, true)
 		end
 	end
-	commands.sync_agent_tab_colors(cx)
+	cmd_ports.host().sync_agent_tab_colors(cx)
 	board_bridge.publish_agent_states(cx)
 
 	local proj = lookup_pane_project(info :: any)
@@ -1154,7 +1154,7 @@ function orchestrator.on_cwd(ev: CwdEvent, cx: WindowCx)
 	if not root then
 		if ensure_worktree_for_cwd(ev.path) then
 			refresh_chrome()
-			commands.sync_agent_tab_colors(cx)
+			cmd_ports.host().sync_agent_tab_colors(cx)
 		end
 		return
 	end
@@ -1187,10 +1187,10 @@ function orchestrator.on_agent_state(ev: AgentStateEvent, cx: WindowCx)
 	local has_pending_bind = panes:has_pending_session_bind(ev.pane, cmd_ports.host().now_ms())
 	if omp_changed or wt_discovered or has_pending_bind then
 		refresh_chrome()
-		commands.sync_agent_tab_colors(cx)
+		cmd_ports.host().sync_agent_tab_colors(cx)
 	end
 	if panes.omp_agent_panes[ev.pane] == true and panes.pane_session_ids[ev.pane] == nil then
-		commands.probe_agent_pane_link(cx, ev.pane)
+		cmd_ports.agent().probe_agent_pane_link(cx, ev.pane)
 	else
 		probe_if_focused_omp_pane(cx, ev.pane)
 	end
@@ -1206,7 +1206,7 @@ function orchestrator.on_title(ev: TitleEvent, cx: WindowCx)
 	if panes:has_pending_session_bind(ev.pane, cmd_ports.host().now_ms()) then
 		refresh_omp_agent_panes_from_cx(cx, ev.pane)
 		refresh_chrome()
-		commands.sync_agent_tab_colors(cx)
+		cmd_ports.host().sync_agent_tab_colors(cx)
 	end
 	get_draft_manager():on_title(ev :: any, cx)
 	probe_if_focused_omp_pane(cx, ev.pane)
@@ -1218,7 +1218,7 @@ function orchestrator.on_agent_finished(ev: AgentFinishedEvent, cx: WindowCx)
 	end
 	local panes = cmd_ports.host().panes
 	if panes.omp_agent_panes[ev.pane] == true and panes.pane_session_ids[ev.pane] == nil then
-		commands.probe_agent_pane_link(cx, ev.pane)
+		cmd_ports.agent().probe_agent_pane_link(cx, ev.pane)
 	end
 	get_draft_manager():on_agent_finished(ev :: any, cx)
 	board_bridge.publish_agent_states(cx)
@@ -1226,11 +1226,11 @@ end
 
 function orchestrator.on_pane_closed(ev: PaneEvent, cx: WindowCx?)
 	get_draft_manager():on_pane_closed(ev.pane)
-	commands.forget_agent_pane_probe(ev.pane)
+	cmd_ports.agent().forget_agent_pane_probe(ev.pane)
 	local panes = cmd_ports.host().panes
 	panes:unbind_agent_pane_by_pane(ev.pane)
 	panes:clear_omp_agent_pane(ev.pane)
-	commands.sync_agent_tab_colors(cx)
+	cmd_ports.host().sync_agent_tab_colors(cx)
 	board_bridge.publish_agent_states(cx)
 end
 
@@ -1548,7 +1548,7 @@ function orchestrator.on_process_exit(
 	if not proj then
 		return
 	end
-	commands.resume_wt_merge_from_exit(proj, rec, {
+	cmd_worktree_merge.resume_wt_merge_from_exit(proj, rec, {
 		status = ev.status,
 		stdout = ev.stdout or "",
 		stderr = ev.stderr or "",
@@ -1733,7 +1733,7 @@ local function handle_sync_summary_applied(
 	refresh_chrome()
 	cmd_auto_start.scan_and_enqueue(proj, nil, sum_cx)
 	if sum_cx ~= nil then
-		commands.revalidate_linked_agent_panes(sum_cx)
+		cmd_ports.agent().revalidate_linked_agent_panes(sum_cx)
 	end
 end
 
@@ -1755,12 +1755,12 @@ function orchestrator.start(cx: WindowCx?, early_exits: { ProcessExitEvent }?)
 		if ok_boot then
 			refresh_chrome()
 			if target_cx ~= nil then
-				commands.revalidate_linked_agent_panes(target_cx)
+				cmd_ports.agent().revalidate_linked_agent_panes(target_cx)
 			end
 		end
 	end)
 
-	commands.set_hooks({
+	cmd_ports.host().set_hooks({
 		register_or_refresh_project = orchestrator.register_or_refresh_project,
 		resolve_active_project = orchestrator.resolve_active_project,
 		run_project_scan = orchestrator.run_project_scan,
@@ -1788,7 +1788,7 @@ function orchestrator.start(cx: WindowCx?, early_exits: { ProcessExitEvent }?)
 			if eff_cx ~= nil then
 				refresh_omp_agent_panes_from_cx(eff_cx, nil)
 				orchestrator.reconcile_pending_drafts(eff_cx)
-				commands.probe_all_agent_pane_links(eff_cx, true)
+				cmd_ports.agent().probe_all_agent_pane_links(eff_cx, true)
 				board_bridge.publish_agent_states(eff_cx)
 			end
 			if type(captured_exits) == "table" then

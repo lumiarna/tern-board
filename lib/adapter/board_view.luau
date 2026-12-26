@@ -8,7 +8,8 @@ local board_ai = require("../domain/board_ai")
 local board_cards = require("./board_cards")
 local board_config_view = require("./board_config_view")
 local board_model = require("../domain/board_model")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
+local task_recurrence = require("../domain/task_recurrence")
 local text = require("../domain/text")
 
 local board_view = {}
@@ -51,7 +52,7 @@ export type TaskEditorUiState = {
 	tag_input: string?,
 	tag_input_cursor: number?,
 	tag_error: string?,
-	session_links: { task_format.SessionLink },
+	session_links: { task_body.SessionLink },
 	session_states: { [string]: string }?,
 	starting_session: boolean?,
 	delete_confirm: boolean?,
@@ -2104,10 +2105,10 @@ local function build_task_editor_overlay(
 
 	-- 5. 周期重复（`🔁`，原生 `select` 下拉，10 项受控白名单；非受控规则原样展示且不静默覆盖）
 	local rec_raw = if type(ed.recurrence) == "string" then text.trim(ed.recurrence) else ""
-	local rec_canonical = if rec_raw ~= "" then task_format.canonicalize_recurrence_rule(rec_raw) else nil
+	local rec_canonical = if rec_raw ~= "" then task_recurrence.canonicalize_rule(rec_raw) else nil
 	local rec_value = if rec_raw == "" then "" elseif rec_canonical ~= nil then rec_canonical else rec_raw
 	local rec_options: { any } = {}
-	for _, opt in ipairs(task_format.RECURRENCE_PRESET_OPTIONS) do
+	for _, opt in ipairs(task_recurrence.PRESET_OPTIONS) do
 		local item: { [string]: any } = {
 			value = opt.value,
 			label = opt.label,

@@ -16,9 +16,10 @@ local source_sync = require("../lib/app/source_sync")
 local state = require("../lib/domain/state")
 local sync_client = require("../lib/adapter/sync_client")
 local sync_host = require("../lib/adapter/sync_host")
-local task_format = require("../lib/domain/task_format")
 local task_properties = require("../lib/domain/task_properties")
 local task_recurrence = require("../lib/domain/task_recurrence")
+local task_sanitize = require("../lib/domain/task_sanitize")
+local task_writeback = require("../lib/domain/task_writeback")
 local text = require("../lib/domain/text")
 
 local cases = 0
@@ -152,7 +153,7 @@ local function make_mem_proj(note_path: string, initial_content: string, today_s
 			return true
 		end,
 	}
-	local parsed = task_format.parse_source_tasks(initial_content, note_path, nil, nil)
+	local parsed = task_writeback.parse_source_tasks(initial_content, note_path, nil, nil)
 	source_sync.commit_full_scan(proj, parsed, proj.epoch, nil, cb)
 	return {
 		proj = proj,
@@ -223,7 +224,7 @@ test("task_properties parses ⚡ [HH:MM], normalizes 🏁 keep/delete, and leave
 end)
 
 test("task_sanitize writes/updates/clears 🏁, 🔁, ⚡ [HH:MM], and 🛫 while preserving unknown tokens when untouched", function()
-	local line1 = task_format.sanitize_task_line("周报任务 ⏳ 2026-12-24 🆔 A1", {
+	local line1 = task_sanitize.sanitize_task_line("周报任务 ⏳ 2026-12-24 🆔 A1", {
 		recurrence = "every Thursday when done",
 		on_completion = "delete",
 		auto_start = true,
@@ -236,7 +237,7 @@ test("task_sanitize writes/updates/clears 🏁, 🔁, ⚡ [HH:MM], and 🛫 whil
 	assert_true(line1:sub(-#id_suffix) == id_suffix, "🆔 stays at end")
 
 	-- 清空时刻保留裸 ⚡
-	local line2 = task_format.sanitize_task_line(line1, {
+	local line2 = task_sanitize.sanitize_task_line(line1, {
 		auto_start = true,
 		auto_start_time = false,
 	})
@@ -244,7 +245,7 @@ test("task_sanitize writes/updates/clears 🏁, 🔁, ⚡ [HH:MM], and 🛫 whil
 	assert_true(line2:find("⚡", 1, true) ~= nil, "kept bare ⚡")
 
 	-- 关闭 ⚡ 连同时间一并剥离
-	local line3 = task_format.sanitize_task_line(line1, {
+	local line3 = task_sanitize.sanitize_task_line(line1, {
 		auto_start = false,
 		recurrence = false,
 		on_completion = false,
@@ -256,7 +257,7 @@ test("task_sanitize writes/updates/clears 🏁, 🔁, ⚡ [HH:MM], and 🛫 whil
 
 	-- 未触碰非受控 🔁 与未知 🏁 时原样保留
 	local raw_custom = "兼容任务 🔁 every 2 weeks 🏁 archive 🛫 2026-12-20 🆔 A9"
-	local untouched = task_format.sanitize_task_line(raw_custom, {
+	local untouched = task_sanitize.sanitize_task_line(raw_custom, {
 		priority = "2",
 		start_date = "2026-12-27",
 	})
@@ -325,7 +326,7 @@ test("task_recurrence shifts multi-date tasks by 📅 > ⏳ > 🛫 anchor and st
 		"    🌿 feat/unbound",
 		"    ⚠️ Agent Session ID not detected",
 	}, "\n") .. "\n"
-	local tasks = task_format.parse_source_tasks(md, "/tmp/n.md", nil, nil)
+	local tasks = task_writeback.parse_source_tasks(md, "/tmp/n.md", nil, nil)
 	equal(#tasks, 1, "parsed 1 task")
 
 	local plan = task_recurrence.plan_next_occurrence(tasks[1], "2026-12-25")
@@ -393,7 +394,7 @@ test("source_sync.complete_card executes all 4 atomic combinations (keep/delete 
 	local r3 = source_sync.complete_card(env.proj, "a3", { worktree_branch_remove = "feat/daily" }, nil, env.cb)
 	assert_true(r3.ok and r3.deleted == false and r3.next_card ~= nil, "A3 kept & spawned next")
 	equal(env.get_write_count(), 1, "A3 single atomic write")
-	local next_a3 = r3.next_card :: task_format.SourceTask
+	local next_a3 = r3.next_card :: task_writeback.SourceTask
 	equal(next_a3.lane, "Backlog", "next A3 is Backlog")
 	equal(next_a3.scheduled, "2026-12-26", "next A3 scheduled tomorrow")
 	equal(next_a3.body, "每日检查清单", "next A3 stripped 💬/🌿 and kept plain body")
@@ -410,7 +411,7 @@ test("source_sync.complete_card executes all 4 atomic combinations (keep/delete 
 	equal(env.get_write_count(), 1, "A4 single atomic write (no delete+write split)")
 	equal(env.proj.src_map["a4"], nil, "old A4 removed from src_map")
 	assert_true(env.files[note]:find("🆔 A4", 1, true) == nil, "old A4 gone from disk")
-	local next_a4 = r4.next_card :: task_format.SourceTask
+	local next_a4 = r4.next_card :: task_writeback.SourceTask
 	equal(next_a4.lane, "Backlog", "next A4 is Backlog")
 	equal(next_a4.due, "2027-01-01", "next A4 due shifted to next Friday")
 	equal(next_a4.scheduled, "2026-12-31", "next A4 scheduled preserves -1d")
@@ -492,8 +493,8 @@ end)
 -- ============================================================================
 
 test("cmd_auto_start enforces gate_date = max(⏳, 🛫) and ⚡ HH:MM time-of-day gate", function()
-	local function parse_one(line: string): task_format.SourceTask
-		local list = task_format.parse_source_tasks(line .. "\n", "/tmp/a.md", nil, nil)
+	local function parse_one(line: string): task_writeback.SourceTask
+		local list = task_writeback.parse_source_tasks(line .. "\n", "/tmp/a.md", nil, nil)
 		return list[1]
 	end
 
@@ -724,8 +725,8 @@ test("board_cards and board_view render metadata badges, isomorphic lane rows, a
 		"- [x] 已完成任务 ✅ 2026-12-20 🆔 A2",
 		"- [ ] 非受控周期 🔁 every 2 weeks 🏁 archive 🆔 A3",
 	}, "\n") .. "\n"
-	local tasks = task_format.parse_source_tasks(md, "/tmp/ui.md", nil, nil)
-	local src_map: { [string]: task_format.SourceTask } = {}
+	local tasks = task_writeback.parse_source_tasks(md, "/tmp/ui.md", nil, nil)
+	local src_map: { [string]: task_writeback.SourceTask } = {}
 	for _, t in ipairs(tasks) do
 		src_map[t.id_key :: string] = t
 	end
@@ -929,7 +930,6 @@ test("board_host enforces one-way Done gate, card Reopen, editor dirty-flush bef
 		kv_set = function(k: string, v: any)
 			kv_store[k] = v
 		end,
-		kv_upsert_bounded = function() end,
 		read_text = function()
 			return nil, "missing"
 		end,
@@ -1123,15 +1123,6 @@ test("sync_host and sync_client propagate complete_card RPC and auto_start_time 
 			fs_read = function(path: string)
 				return files[path] or ""
 			end,
-			read_json = function()
-				return nil, nil
-			end,
-			write_json = function()
-				return true, nil, "{}"
-			end,
-			kv_get = function(k: string)
-				return kv[k]
-			end,
 			kv_set = function(k: string, v: any)
 				kv[k] = v
 			end,
@@ -1141,6 +1132,9 @@ test("sync_host and sync_client propagate complete_card RPC and auto_start_time 
 					name = "RpcDemo",
 					sync = { scan_paths = { "notes" }, inbox_path = "notes/Inbox.md" },
 				}
+			end,
+			json_encode_array = function(arr: { string }): string
+				return tern.json.encode(tern.json.array(arr), true)
 			end,
 			timer = function(_ms: number, fn: () -> ())
 				fn()

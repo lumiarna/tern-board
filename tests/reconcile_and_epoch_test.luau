@@ -16,7 +16,8 @@ local reconcile_duplicates = require("../lib/domain/reconcile_duplicates")
 local scanner = require("../lib/app/scanner")
 local source_sync = require("../lib/app/source_sync")
 local state = require("../lib/domain/state")
-local task_format = require("../lib/domain/task_format")
+local task_body = require("../lib/domain/task_body")
+local task_writeback = require("../lib/domain/task_writeback")
 
 local cases = 0
 local function equal(actual: any, expected: any, label: string)
@@ -133,8 +134,8 @@ test("commit_full_scan 回填缺失 ID、共享文件双项目不浪费 ID 且�
 	proj_b.cfg.name = "proj2"
 
 	-- 两个项目在重叠时间片里读到同一份无 ID 的 Shared.md
-	local scanned_a = task_format.parse_source_tasks(files["/vault/Tasks/Shared.md"], "/vault/Tasks/Shared.md", "tern-board")
-	local scanned_b = task_format.parse_source_tasks(files["/vault/Tasks/Shared.md"], "/vault/Tasks/Shared.md", "tern-board")
+	local scanned_a = task_writeback.parse_source_tasks(files["/vault/Tasks/Shared.md"], "/vault/Tasks/Shared.md", "tern-board")
+	local scanned_b = task_writeback.parse_source_tasks(files["/vault/Tasks/Shared.md"], "/vault/Tasks/Shared.md", "tern-board")
 
 	-- 项目 A 先提交：分配 1 + ➕ 2026-12-22
 	local res_a = source_sync.commit_full_scan(proj_a, scanned_a, proj_a.epoch, nil, cb_a)
@@ -171,7 +172,7 @@ test("mutate_card 在外部文件插入多行导致行号漂移时按 Task ID �
 		}, "\n") .. "\n",
 	}
 	local proj, cb = make_test_project(files)
-	local init_tasks = task_format.parse_source_tasks(files[fpath], fpath, "tern-board")
+	local init_tasks = task_writeback.parse_source_tasks(files[fpath], fpath, "tern-board")
 	source_sync.commit_full_scan(proj, init_tasks, proj.epoch, nil, cb)
 	equal(proj.src_map["a10"].line, 2, "initial cached line is 2")
 
@@ -196,7 +197,7 @@ test("mutate_card 在外部文件插入多行导致行号漂移时按 Task ID �
 	-- 验证磁盘内容：外部新增行全部保留，第 6 行 A10 精准更新为 Done + 🔺 + ✅
 	assert(files[fpath]:find("Added paragraph 1", 1, true) ~= nil, "external lines preserved")
 	assert(files[fpath]:find("Another external task", 1, true) ~= nil, "external task A99 preserved")
-	local after_a10, find_err = task_format.find_task_in_content_by_id(files[fpath], "a10", fpath)
+	local after_a10, find_err = task_writeback.find_task_in_content_by_id(files[fpath], "a10", fpath)
 	equal(find_err, nil, "A10 still uniquely addressable")
 	assert(after_a10 ~= nil, "A10 found")
 	if after_a10 then
@@ -222,7 +223,7 @@ test("mutate_card 在外部并发修改日期/优先级/标签时无损合并且
 	local proj, cb = make_test_project(files)
 	source_sync.commit_full_scan(
 		proj,
-		task_format.parse_source_tasks(files[fpath], fpath, "tern-board"),
+		task_writeback.parse_source_tasks(files[fpath], fpath, "tern-board"),
 		proj.epoch,
 		nil,
 		cb
@@ -252,7 +253,7 @@ test("mutate_card 在外部并发修改日期/优先级/标签时无损合并且
 		equal(after.due, "2026-12-30", "external due 📅 2026-12-30 preserved")
 		equal(#after.tags, 2, "external tag #urgent preserved alongside #tern-board")
 		equal(after.tags[2], "urgent", "second tag is urgent")
-		local meta = task_format.parse_body_metadata(after.body)
+		local meta = task_body.parse_body_metadata(after.body)
 		equal(meta.notes, "updated note from board", "notes updated")
 		equal(#meta.session_links, 1, "existing 💬 session link preserved")
 		equal(meta.session_links[1].worktree_branch, "feat-sync", "inline 🌿 branch preserved")
@@ -271,7 +272,7 @@ test("mutate_card 在外部修改标题或备注时触发 CAS 冲突拦截并立
 	local proj, cb = make_test_project(files)
 	source_sync.commit_full_scan(
 		proj,
-		task_format.parse_source_tasks(files[fpath], fpath, "tern-board"),
+		task_writeback.parse_source_tasks(files[fpath], fpath, "tern-board"),
 		proj.epoch,
 		nil,
 		cb
@@ -324,10 +325,10 @@ test("同文件重复 ID 与跨文件重复 ID 在写回与删除前均被双重
 	}
 	local proj, cb = make_test_project(files)
 	local all_tasks = {}
-	for _, t in ipairs(task_format.parse_source_tasks(files[file_a], file_a, "tern-board")) do
+	for _, t in ipairs(task_writeback.parse_source_tasks(files[file_a], file_a, "tern-board")) do
 		table.insert(all_tasks, t)
 	end
-	for _, t in ipairs(task_format.parse_source_tasks(files[file_b], file_b, "tern-board")) do
+	for _, t in ipairs(task_writeback.parse_source_tasks(files[file_b], file_b, "tern-board")) do
 		table.insert(all_tasks, t)
 	end
 	local scan_res = source_sync.commit_full_scan(proj, all_tasks, proj.epoch, nil, cb)
@@ -402,7 +403,7 @@ test("create_card 强制 inbox_path 门禁、父目录不存在报错且不建�
 		lane = "Doing",
 		clean_title = "Brand new inbox task",
 		notes = "kickoff notes",
-		session_link = {
+		session_link_upsert = {
 			session_id = sid,
 			title = "Kickoff session",
 			worktree_branch = "feat-inbox",
@@ -440,7 +441,7 @@ test("batch_mutate_cards 批量改卡、expected_priority 守卫、标签移除�
 	local proj, cb = make_test_project(files)
 	source_sync.commit_full_scan(
 		proj,
-		task_format.parse_source_tasks(files[fpath], fpath, "tern-board"),
+		task_writeback.parse_source_tasks(files[fpath], fpath, "tern-board"),
 		proj.epoch,
 		nil,
 		cb
@@ -502,10 +503,10 @@ test("resolve_duplicate_conflicts_async 执行两阶段修复并立即刷新 src
 	local proj, cb = make_test_project(files, nil, next_id_box)
 
 	local all_tasks = {}
-	for _, t in ipairs(task_format.parse_source_tasks(files[main_path], main_path, "tern-board")) do
+	for _, t in ipairs(task_writeback.parse_source_tasks(files[main_path], main_path, "tern-board")) do
 		table.insert(all_tasks, t)
 	end
-	for _, t in ipairs(task_format.parse_source_tasks(files[inbox_path], inbox_path, "tern-board")) do
+	for _, t in ipairs(task_writeback.parse_source_tasks(files[inbox_path], inbox_path, "tern-board")) do
 		table.insert(all_tasks, t)
 	end
 	local scan_res = source_sync.commit_full_scan(proj, all_tasks, proj.epoch, nil, cb)
@@ -550,7 +551,7 @@ test("scanner.run SM04 纪元栅栏在 Walking 中途收到直写时作废旧轮
 	-- 预置 E1 到内存，以便扫描中途触发一次直写
 	source_sync.commit_full_scan(
 		proj,
-		task_format.parse_source_tasks(files[f1], f1, "tern-board"),
+		task_writeback.parse_source_tasks(files[f1], f1, "tern-board"),
 		proj.epoch,
 		nil,
 		cb
@@ -781,8 +782,8 @@ test("R-02: scanner 按 realpath/大小写去重且 on_state_changed 传 proj；
 		end
 		return false, "unknown path"
 	end
-	local t_a = task_format.parse_source_tasks(physical_content, "/vault/Link/Note.md", "tern-board")
-	local t_b = task_format.parse_source_tasks(physical_content, "/vault/Real/Note.md", "tern-board")
+	local t_a = task_writeback.parse_source_tasks(physical_content, "/vault/Link/Note.md", "tern-board")
+	local t_b = task_writeback.parse_source_tasks(physical_content, "/vault/Real/Note.md", "tern-board")
 	local scan_r = source_sync.commit_full_scan(alias_proj, { t_a[1], t_b[1] }, alias_proj.epoch, nil, alias_cb)
 	equal(#(scan_r.conflicts or {}), 1, "alias pair produced source_duplicate conflict")
 
@@ -808,7 +809,7 @@ test("R-05: source_sync.heal_untitled_links_for_project 读取 r.path、去重�
 		}, "\n") .. "\n",
 	}
 	local proj, cb = make_test_project(files)
-	source_sync.commit_full_scan(proj, task_format.parse_source_tasks(files[fpath], fpath, "tern-board"), proj.epoch, nil, cb)
+	source_sync.commit_full_scan(proj, task_writeback.parse_source_tasks(files[fpath], fpath, "tern-board"), proj.epoch, nil, cb)
 
 	local now = 1000
 	local read_paths: { string } = {}
@@ -887,7 +888,7 @@ test("R-11/R-12/R-14/D1-14: 增量标签保留并发外部标签、禁止复活�
 		}, "\n") .. "\n",
 	}
 	local proj, cb = make_test_project(files)
-	source_sync.commit_full_scan(proj, task_format.parse_source_tasks(files[fpath], fpath, "tern-board"), proj.epoch, nil, cb)
+	source_sync.commit_full_scan(proj, task_writeback.parse_source_tasks(files[fpath], fpath, "tern-board"), proj.epoch, nil, cb)
 
 	-- 外部在磁盘上：为 M1 新增 #ext 标签；改写 M2 标题（制造 CAS 冲突）；将 M3 改为已取消 `[-]`
 	files[fpath] = table.concat({
@@ -937,7 +938,7 @@ test("R-13: 扫描不完整时保留失败文件/失败目录/未扫描文件的
 	local proj, cb = make_test_project(files)
 	local init_tasks = {}
 	for _, p in ipairs({ ok_file, fail_file, dir_file }) do
-		for _, t in ipairs(task_format.parse_source_tasks(files[p], p, "tern-board")) do
+		for _, t in ipairs(task_writeback.parse_source_tasks(files[p], p, "tern-board")) do
 			table.insert(init_tasks, t)
 		end
 	end
@@ -947,7 +948,7 @@ test("R-13: 扫描不完整时保留失败文件/失败目录/未扫描文件的
 	-- 第二轮扫描：ok_file 成功扫描且 K2 已被删；fail_file 读失败；/vault/Tasks/Sub 列目录失败
 	local res = source_sync.commit_full_scan(
 		proj,
-		task_format.parse_source_tasks("- [ ] Keep Ok #tern-board 🆔 K1\n", ok_file, "tern-board"),
+		task_writeback.parse_source_tasks("- [ ] Keep Ok #tern-board 🆔 K1\n", ok_file, "tern-board"),
 		proj.epoch,
 		nil,
 		cb,
@@ -1050,10 +1051,10 @@ test("R-16 & R-17: 混合同文件+跨文件副本同趟无行号漂移、未解
 	local doc2 = "- [ ] Repeat item #tern-board 🆔 C5\n"
 	local proj_c, cb_c = make_test_project({ [f1] = doc1, [f2] = doc2 })
 	local tasks_c = {}
-	for _, t in ipairs(task_format.parse_source_tasks(doc1, f1, "tern-board")) do
+	for _, t in ipairs(task_writeback.parse_source_tasks(doc1, f1, "tern-board")) do
 		table.insert(tasks_c, t)
 	end
-	for _, t in ipairs(task_format.parse_source_tasks(doc2, f2, "tern-board")) do
+	for _, t in ipairs(task_writeback.parse_source_tasks(doc2, f2, "tern-board")) do
 		table.insert(tasks_c, t)
 	end
 	local scan_c = source_sync.commit_full_scan(proj_c, tasks_c, proj_c.epoch, nil, cb_c)
@@ -1079,7 +1080,7 @@ test("R-16 & R-17: 混合同文件+跨文件副本同趟无行号漂移、未解
 	local proj_m, cb_m = make_test_project(mix_files)
 	local mix_tasks = {}
 	for _, p in ipairs({ main_p, inbox_p }) do
-		for _, t in ipairs(task_format.parse_source_tasks(mix_files[p], p, "tern-board")) do
+		for _, t in ipairs(task_writeback.parse_source_tasks(mix_files[p], p, "tern-board")) do
 			table.insert(mix_tasks, t)
 		end
 	end

@@ -5,6 +5,7 @@
 
 local bootstrap = require("../lib/bootstrap")
 local cmd_ports = require("../lib/app/cmd_ports")
+local command_env = require("../lib/infra/host/command_env")
 local commands = require("../lib/adapter/commands")
 local config = require("../lib/domain/config")
 local const = require("../lib/domain/const")
@@ -257,9 +258,6 @@ local function make_dual_vm_env(cfg_json: string, extra_files: { [string]: strin
 			is_existing_dir = mem_is_dir,
 			fs_list = mem_list,
 			fs_read = mem_read,
-			write_json = function(path: string, data: { [string]: any }): (boolean, string?, string?)
-				return store.write_json(path, data, mem_ops)
-			end,
 			kv_set = mem_kv_set,
 			process_run = function(_argv: any, _opts: any, cb: any)
 				cb({ status = 1, stdout = "", stderr = "", timed_out = false }, nil)
@@ -1041,7 +1039,7 @@ test("R-19: scanner on_state_changed bumps rev for target pid, reload keeps rev 
 			end,
 		}
 		state.set_scanner_state(win_proj, "Walking")
-		commands.set_hooks({
+		command_env.set_hooks({
 			register_or_refresh_project = function() return win_proj, nil end,
 			resolve_active_project = function() return win_proj end,
 			run_project_scan = function(proj, cx, on_done)

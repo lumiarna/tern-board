@@ -443,7 +443,7 @@ function worktree_index.find_for_cwd(index: WorktreeIndex?, raw_cwd: string?): W
 	return entry
 end
 
--- 按真实分支名（或旧卡片残留的 `/` -> `-` 规范化分支名）查找主仓对应的活跃 Worktree。
+-- 按真实分支名查找主仓对应的活跃 Worktree。
 function worktree_index.find_by_branch(
 	index: WorktreeIndex?,
 	base_dir: string?,
@@ -459,12 +459,6 @@ function worktree_index.find_by_branch(
 	local entries = worktree_index.list_for_base(index, base_dir)
 	for _, entry in ipairs(entries) do
 		if entry.branch == target then
-			return entry
-		end
-	end
-	local target_sanitized = (target:gsub("[/\\]+", "-"))
-	for _, entry in ipairs(entries) do
-		if entry.branch ~= nil and (entry.branch:gsub("[/\\]+", "-")) == target_sanitized then
 			return entry
 		end
 	end

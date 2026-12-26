@@ -7,7 +7,7 @@ local config = require("../domain/config")
 local source_sync = require("./source_sync")
 local state = require("../domain/state")
 local status = require("../domain/status")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
 local text = require("../domain/text")
 local worktree_index = require("../domain/worktree_index")
 
@@ -203,8 +203,7 @@ local function settle_merge_failure(
 
 	local src_task = proj.src_map[spec.id_key]
 	local card_model = if src_task ~= nil then src_task.model else nil
-	local build_start = cmd_ports.agent().build_omp_start_command
-	local conflict_omp_cmd = (if build_start ~= nil then build_start(card_model) else nil) or "omp"
+	local conflict_omp_cmd = cmd_ports.agent().build_omp_start_command(card_model) or "omp"
 
 	local conflict_prep: cmd_ports.PreparedCardSession = {
 		proj = proj,
@@ -313,17 +312,14 @@ local function start_branch_merge(
 
 	local proc_spawn, proc_run = cmd_ports.host().wt_exec_backends()
 	local cur_body_for_ckpt = resolve_current_card_body(spec)
-	local ckpt_sids: { string } = {}
 	local ckpt_link_lines: { string } = {}
-	for _, link in ipairs(task_format.extract_session_links(cur_body_for_ckpt)) do
-		table.insert(ckpt_sids, link.session_id)
+	for _, link in ipairs(task_body.extract_session_links(cur_body_for_ckpt)) do
 		local line = "💬 " .. link.session_id
 		if link.worktree_branch and link.worktree_branch ~= "" then
 			line = line .. " 🌿 " .. link.worktree_branch
 		end
 		table.insert(ckpt_link_lines, line)
 	end
-	local persisted_sids: { string }? = if #ckpt_sids > 0 then ckpt_sids else nil
 	local persisted_body_snapshot: string? = if #ckpt_link_lines > 0
 		then table.concat(ckpt_link_lines, "\n")
 		else nil
@@ -376,7 +372,6 @@ local function start_branch_merge(
 					started_ms = cmd_ports.host().wall_now_ms(),
 					trigger_pane_id = spec.trigger_pane_id,
 					trigger_session_id = spec.trigger_session_id,
-					session_ids = persisted_sids,
 					body_snapshot = persisted_body_snapshot,
 					branch_wt_paths = spec.branch_wt_paths,
 				}, kv_get, kv_set)
@@ -429,15 +424,6 @@ end
 local function restore_initial_body_from_pending(rec: cmd_ports.PendingWtMergeRecord): string
 	if type(rec.body_snapshot) == "string" and rec.body_snapshot ~= "" then
 		return rec.body_snapshot
-	end
-	if type(rec.session_ids) == "table" and #rec.session_ids > 0 then
-		local lines: { string } = {}
-		for _, sid in ipairs(rec.session_ids) do
-			if type(sid) == "string" and sid ~= "" then
-				table.insert(lines, "💬 " .. sid)
-			end
-		end
-		return table.concat(lines, "\n")
 	end
 	return ""
 end
@@ -495,7 +481,7 @@ function cmd_worktree_merge.complete_task_for_card(
 		cmd_ports.host().toast_worktree_busy(cx, busy_op, "merging")
 		return
 	end
-	local branches = task_format.extract_worktree_branches(snap.body)
+	local branches = task_body.extract_worktree_branches(snap.body)
 
 	-- 分支 A：卡片未绑定任何 `🌿 <branch>`，直接关闭关联窗格并走原子完成收口（`🔁` + `🏁`）。
 	if #branches == 0 then

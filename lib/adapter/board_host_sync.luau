@@ -8,7 +8,7 @@ local board_model = require("../domain/board_model")
 local path_util = require("../domain/path_util")
 local source_sync = require("../app/source_sync")
 local system_gateway = require("../domain/system_gateway")
-local task_format = require("../domain/task_format")
+local task_writeback = require("../domain/task_writeback")
 local text = require("../domain/text")
 
 local M = {}
@@ -37,7 +37,7 @@ export type InVmTasksSnapshot = {
 	is_syncing: boolean,
 	scan_incomplete: boolean,
 	has_sync_conflicts: boolean,
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	duplicate_keys: { [string]: boolean },
 	available_tags: { string },
 }
@@ -46,7 +46,7 @@ export type DirectMutateResult = {
 	ok: boolean,
 	err: string?,
 	conflict: boolean?,
-	card: task_format.SourceTask?,
+	card: task_writeback.SourceTask?,
 	available_tags: { string }?,
 }
 
@@ -63,7 +63,6 @@ export type HostInfraPorts = {
 	data_dir: () -> string,
 	kv_get: (key: string) -> any,
 	kv_set: (key: string, val: any) -> (),
-	kv_upsert_bounded: (key: string, entry_key: string, entry_val: any, max_entries: number) -> (),
 	read_text: (path: string, max_bytes: number?) -> (string?, string?),
 	write_text: ((path: string, content: string) -> (boolean, string?))?,
 	file_exists: ((path: string) -> boolean)?,
@@ -171,7 +170,6 @@ export type AiUndoSnapshot = {
 export type SavedState = {
 	project_root: string?,
 	view: string?,
-	slice: string?,
 	priority_slice: string?,
 	selected_id: string?,
 	hide_future_start: boolean?,
@@ -341,12 +339,11 @@ export type BlockState = {
 	inbox_path_error: string?,
 	wt_state: string?,
 	wt_progress: string?,
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	layout: board_model.LayoutData,
 	layout_corrupt: boolean,
 	agent_by_session: { [string]: board_model.AgentSessionRuntime },
 	starting_sessions: { [string]: number },
-	last_cmd_seq: number,
 	seen_cmd_ids: { [string]: boolean },
 	seen_cmd_id_order: { string },
 	view: board_model.BoardView,
@@ -564,13 +561,13 @@ local function view_prefs_file_path(): string
 	return path_util.board_view_prefs_path(M.get_ports().data_dir())
 end
 
--- 读取 Host 独占的视图偏好文件；首次升级尚未落盘时透明回退读取旧 `tern.kv` 数据。
+-- 读取 Host 独占的视图偏好文件。
 local function read_view_prefs_store(): any
 	local val, err = M.get_ports().read_json(view_prefs_file_path(), nil)
 	if err == nil and type(val) == "table" then
 		return val
 	end
-	return M.kv_get(const.KV_BOARD_VIEW_PREFS)
+	return nil
 end
 
 -- 将用户手动切换的视图、范围及「隐藏未开始」偏好持久化到 Host 独占 JSON 文件（按 pane_id 与 pid 两级索引）。
@@ -663,17 +660,16 @@ function M.resolve_initial_view_prefs(pane_id: number, pid: string, sv: SavedSta
 		}
 	end
 
-	-- 2. 该 Pane 尚未有手动缓存但宿主 saved 显式记录了视图偏好（老版本升级或同项目多开独立 Pane）
+	-- 2. 该 Pane 尚未有手动缓存但宿主 saved 显式记录了视图偏好（如宿主恢复或同项目多开独立 Pane）
 	if
 		sv.view ~= nil
 		or sv.priority_slice ~= nil
-		or sv.slice ~= nil
 		or sv.hide_future_start ~= nil
 		or sv.show_done ~= nil
 	then
 		return {
 			view = board_model.normalize_view(sv.view),
-			priority_slice = board_model.normalize_slice_filter(sv.priority_slice or sv.slice),
+			priority_slice = board_model.normalize_slice_filter(sv.priority_slice),
 			hide_future_start = sv.hide_future_start ~= false,
 			show_done = sv.show_done == true,
 		}
@@ -702,12 +698,7 @@ local function normalize_arg_dir(raw: string?): string?
 	if type(raw) ~= "string" or text.trim(raw) == "" then
 		return nil
 	end
-	local norm = path_util.normalize(raw)
-	local lower = norm:lower()
-	if lower:sub(-9) == "/tasks.md" or lower == "tasks.md" then
-		return path_util.dirname(norm)
-	end
-	return norm
+	return path_util.normalize(raw)
 end
 
 function M.resolve_project_root(args: { string }, saved: any, cwd: string?): string
@@ -820,29 +811,20 @@ function M.read_board_cmd_for_pid(pid: string): { [string]: any }?
 	return if type(entry) == "table" then entry else nil
 end
 
-function M.clear_board_cmd_for_pid(pid: string, expected_cmd_id: string?, expected_seq: number?)
+function M.clear_board_cmd_for_pid(pid: string, expected_cmd_id: string?)
 	local raw = M.kv_get(const.KV_BOARD_CMD)
 	if type(raw) ~= "table" or raw[pid] == nil then
 		return
 	end
 	local cur = raw[pid]
-	if type(cur) == "table" then
-		if
-			expected_cmd_id ~= nil
-			and type(cur.cmd_id) == "string"
-			and cur.cmd_id ~= ""
-			and cur.cmd_id ~= expected_cmd_id
-		then
-			return
-		end
-		if
-			expected_cmd_id == nil
-			and expected_seq ~= nil
-			and expected_seq > 0
-			and tonumber(cur.seq) ~= expected_seq
-		then
-			return
-		end
+	if
+		type(cur) == "table"
+		and expected_cmd_id ~= nil
+		and type(cur.cmd_id) == "string"
+		and cur.cmd_id ~= ""
+		and cur.cmd_id ~= expected_cmd_id
+	then
+		return
 	end
 	local next_map: { [string]: any } = {}
 	for k, v in pairs(raw) do
@@ -937,7 +919,7 @@ function M.collect_available_tags(st: BlockState): { string }
 	return out
 end
 
-function M.read_task_priority(src_map: { [string]: task_format.SourceTask }, id_key: string): (string?, boolean)
+function M.read_task_priority(src_map: { [string]: task_writeback.SourceTask }, id_key: string): (string?, boolean)
 	local st_task = src_map[id_key:lower()]
 	if not st_task then
 		return nil, false
@@ -946,7 +928,7 @@ function M.read_task_priority(src_map: { [string]: task_format.SourceTask }, id_
 end
 
 function M.read_task_date(
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	id_key: string,
 	kind: "due" | "sched"
 ): (string?, boolean)
@@ -1302,8 +1284,6 @@ function M.reload_from_memory(st: BlockState, force: boolean): boolean
 
 	return changed or runtime_changed
 end
-
-M.reload_from_disk = M.reload_from_memory
 
 -- 同 VM `sync_host` 内存变更推送入口：0ms 推刷同项目所有存活看板 Pane。
 function M.notify_peers_from_sync_host(pid: string)

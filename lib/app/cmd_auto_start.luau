@@ -6,7 +6,9 @@ local cmd_session = require("./cmd_session")
 local config = require("../domain/config")
 local source_sync = require("./source_sync")
 local state = require("../domain/state")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
+local task_properties = require("../domain/task_properties")
+local task_writeback = require("../domain/task_writeback")
 local text = require("../domain/text")
 
 local cmd_auto_start = {}
@@ -40,7 +42,7 @@ end
 -- 门控日期取 `gate_date = max(⏳, 🛫)`（均无视同 today）：
 -- `(gate_date < today) or (gate_date == today and now_hhmm >= (auto_start_time or "00:00"))`。
 function cmd_auto_start.is_card_eligible(
-	card: task_format.SourceTask?,
+	card: task_writeback.SourceTask?,
 	today: string,
 	now_hhmm: string?
 ): boolean
@@ -56,7 +58,7 @@ function cmd_auto_start.is_card_eligible(
 	if card.lane ~= "Backlog" and card.lane ~= "Ready" then
 		return false
 	end
-	if #task_format.extract_session_links(card.body) > 0 then
+	if #task_body.extract_session_links(card.body) > 0 then
 		return false
 	end
 	local scheduled_iso = cmd_auto_start.normalize_iso_date(card.scheduled)
@@ -70,17 +72,17 @@ function cmd_auto_start.is_card_eligible(
 	if gate_date ~= nil and gate_date > today then
 		return false
 	end
-	local target_time = task_format.normalize_auto_start_time(card.auto_start_time)
+	local target_time = task_properties.normalize_auto_start_time(card.auto_start_time)
 	if target_time ~= nil then
 		-- 逾期（gate_date < today）直接放行补跑；当天或无日期任务须满足 `now_hhmm >= target_time`
 		if gate_date == nil or gate_date == today then
-			local eff_now = task_format.normalize_auto_start_time(now_hhmm) or os.date("%H:%M")
+			local eff_now = task_properties.normalize_auto_start_time(now_hhmm) or os.date("%H:%M")
 			if eff_now < target_time then
 				return false
 			end
 		end
 	end
-	if task_format.compose_agent_prompt(card.clean_title, card.body) == "" then
+	if task_body.compose_agent_prompt(card.clean_title, card.body) == "" then
 		return false
 	end
 	return true
@@ -91,14 +93,14 @@ function cmd_auto_start.collect_eligible_cards(
 	proj: state.ProjectState,
 	today: string,
 	now_hhmm: string?
-): { task_format.SourceTask }
-	local out: { task_format.SourceTask } = {}
+): { task_writeback.SourceTask }
+	local out: { task_writeback.SourceTask } = {}
 	for _, card in pairs(proj.src_map) do
 		if cmd_auto_start.is_card_eligible(card, today, now_hhmm) then
 			table.insert(out, card)
 		end
 	end
-	table.sort(out, function(a: task_format.SourceTask, b: task_format.SourceTask): boolean
+	table.sort(out, function(a: task_writeback.SourceTask, b: task_writeback.SourceTask): boolean
 		if a.path ~= b.path then
 			return a.path < b.path
 		end
@@ -113,7 +115,7 @@ function cmd_auto_start.collect_eligible_cards(
 end
 
 -- 计算用于失败防刷屏抑制的稳定签名：任务内容/泳道或相关 agent 配置任一变化即自动解除抑制。
-function cmd_auto_start.compute_failure_sig(cfg: config.BoardConfig, card: task_format.SourceTask): string
+function cmd_auto_start.compute_failure_sig(cfg: config.BoardConfig, card: task_writeback.SourceTask): string
 	local parts: { string } = {
 		card.lane or "",
 		card.raw_text,
@@ -239,18 +241,15 @@ function drain_next(active_cx: WindowCx?)
 		schedule_next(active_cx)
 		return
 	end
-	local build_start = cmd_ports.agent().build_omp_start_command
-	if build_start ~= nil then
-		local omp_cmd, model_err = build_start(prep.model)
-		if not omp_cmd then
-			suppressed_failures[task_key] = failure_sig
-			in_flight[task_key] = nil
-			toast_safe(active_cx, "error", "模型配置无效", model_err or "")
-			schedule_next(active_cx)
-			return
-		end
-		prep.omp_command = omp_cmd
+	local omp_cmd, model_err = cmd_ports.agent().build_omp_start_command(prep.model)
+	if not omp_cmd then
+		suppressed_failures[task_key] = failure_sig
+		in_flight[task_key] = nil
+		toast_safe(active_cx, "error", "模型配置无效", model_err or "")
+		schedule_next(active_cx)
+		return
 	end
+	prep.omp_command = omp_cmd
 
 	cmd_session.launch_auto_start_for_prepared_card(
 		active_cx,

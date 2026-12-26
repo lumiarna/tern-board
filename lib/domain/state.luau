@@ -4,7 +4,7 @@
 local config = require("./config")
 local id_allocator = require("./id_allocator")
 local path_util = require("./path_util")
-local task_format = require("./task_format")
+local task_writeback = require("./task_writeback")
 local worktree_index = require("./worktree_index")
 
 local state = {}
@@ -33,7 +33,7 @@ export type ProjectState = {
 	wt_progress: string?,
 	wt_last_progress_ms: number,
 	wt_active_pid: number?,
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	duplicate_keys: { [string]: boolean },
 	card_lanes: { [string]: { id: string, lane: string, worktree_branch: string? } }?,
 	has_sync_conflicts: boolean,

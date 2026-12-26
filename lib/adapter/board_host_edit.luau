@@ -7,7 +7,9 @@ local host_drag = require("./board_host_drag")
 local host_sync = require("./board_host_sync")
 local board_model = require("../domain/board_model")
 local board_view = require("./board_view")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
+local task_properties = require("../domain/task_properties")
+local task_recurrence = require("../domain/task_recurrence")
 local text = require("../domain/text")
 
 type BlockState = host_sync.BlockState
@@ -213,7 +215,7 @@ local function extract_card_notes(card: board_model.CardProjection): string
 	if card.body == "" then
 		return ""
 	end
-	return task_format.parse_body_metadata(card.body).notes
+	return task_body.parse_body_metadata(card.body).notes
 end
 
 local function set_focus(st: BlockState, cx: BlockCx?, field: host_sync.FocusedField?, node_id: string?)
@@ -355,7 +357,7 @@ local function submit_notes_save(st: BlockState, cx: BlockCx): boolean
 			if cur ~= nil and cur.id_key == target_id and cur.notes_save_token == my_save_token then
 				cur.notes_saving = false
 				if ok then
-					cur.notes_baseline = task_format.normalize_notes(next_notes)
+					cur.notes_baseline = task_body.normalize_notes(next_notes)
 					cur.notes_dirty = false
 					cur.notes_save_error = nil
 				elseif conflict then
@@ -450,7 +452,7 @@ local function submit_auto_start_time_save(st: BlockState, cx: BlockCx, rollback
 		})
 		return true
 	end
-	local norm = task_format.normalize_auto_start_time(raw)
+	local norm = task_properties.normalize_auto_start_time(raw)
 	if norm == nil then
 		if rollback_on_invalid then
 			modal.auto_start_time_text = modal.auto_start_time_baseline
@@ -504,7 +506,7 @@ function M.open_editor(st: BlockState, cx: BlockCx, id_key: string, focus_title:
 	local proj = st.projection or host_sync.compute_projection(st)
 	local card = proj.cards_by_key[norm_id]
 	if card == nil then
-		host_sync.reload_from_disk(st, true)
+		host_sync.reload_from_memory(st, true)
 		proj = st.projection or host_sync.compute_projection(st)
 		card = proj.cards_by_key[norm_id]
 	end
@@ -994,7 +996,7 @@ function M.handle_select_change(st: BlockState, leaf: string, ev: UiEvent, cx: B
 			recurrence = false,
 		})
 	else
-		local canonical = task_format.canonicalize_recurrence_rule(picked)
+		local canonical = task_recurrence.canonicalize_rule(picked)
 		if canonical ~= nil then
 			dispatch_editor_mutation(st, cx, modal.id_key, "recurrence", {
 				recurrence = canonical,
@@ -1146,7 +1148,7 @@ function M.handle_action(st: BlockState, act: string, val: string, cx: BlockCx):
 		})
 		return true
 	elseif act == "editor-set-priority" then
-		local is_clear = (val == "clear" or val == "__clear__" or val == "")
+		local is_clear = (val == "clear")
 		if not is_clear and const.PRIORITY_TO_EMOJI[val] == nil then
 			return true
 		end

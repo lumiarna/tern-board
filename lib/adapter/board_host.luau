@@ -650,23 +650,21 @@ local function apply_board_cmd(st: BlockState, cx: BlockCx, msg: any, from_kv: b
 		return false
 	end
 	local cmd_id = if type(msg.cmd_id) == "string" and msg.cmd_id ~= "" then msg.cmd_id else nil
-	local seq = tonumber(msg.seq) or 0
+	if cmd_id == nil then
+		if from_kv == true then
+			host_sync.clear_board_cmd_for_pid(st.pid, nil)
+		end
+		return false
+	end
 	if from_kv == true and type(msg.issued_wall_ms) == "number" then
 		if (host_sync.wall_now_ms() - msg.issued_wall_ms) > BOARD_CMD_TTL_MS then
-			host_sync.clear_board_cmd_for_pid(st.pid, cmd_id, seq)
+			host_sync.clear_board_cmd_for_pid(st.pid, cmd_id)
 			return false
 		end
 	end
-	if cmd_id ~= nil then
-		if st.seen_cmd_ids[cmd_id] then
-			if from_kv == true then
-				host_sync.clear_board_cmd_for_pid(st.pid, cmd_id, seq)
-			end
-			return false
-		end
-	elseif seq > 0 and seq <= st.last_cmd_seq then
+	if st.seen_cmd_ids[cmd_id] then
 		if from_kv == true then
-			host_sync.clear_board_cmd_for_pid(st.pid, nil, seq)
+			host_sync.clear_board_cmd_for_pid(st.pid, cmd_id)
 		end
 		return false
 	end
@@ -675,22 +673,18 @@ local function apply_board_cmd(st: BlockState, cx: BlockCx, msg: any, from_kv: b
 	local id_key = if type(msg.id_key) == "string" and msg.id_key ~= "" then msg.id_key:lower() else nil
 	if id_key == nil then
 		if from_kv == true then
-			host_sync.clear_board_cmd_for_pid(st.pid, cmd_id, seq)
+			host_sync.clear_board_cmd_for_pid(st.pid, cmd_id)
 		end
 		return false
 	end
 
-	if cmd_id ~= nil then
-		remember_seen_cmd_id(st, cmd_id)
-	elseif seq > st.last_cmd_seq then
-		st.last_cmd_seq = seq
-	end
+	remember_seen_cmd_id(st, cmd_id)
 
 	local applied = false
 	if op == "start_session_done" then
 		applied = host_sync.clear_starting_session(st, id_key)
 	else
-		host_sync.reload_from_disk(st, true)
+		host_sync.reload_from_memory(st, true)
 		if op == "select_card" then
 			st.selected_id = id_key
 			st.selection_cleared = false
@@ -700,7 +694,7 @@ local function apply_board_cmd(st: BlockState, cx: BlockCx, msg: any, from_kv: b
 			applied = host_edit.open_editor(st, cx, id_key, false)
 		end
 	end
-	host_sync.clear_board_cmd_for_pid(st.pid, cmd_id, seq)
+	host_sync.clear_board_cmd_for_pid(st.pid, cmd_id)
 	return applied
 end
 
@@ -773,7 +767,6 @@ function M.create_block(): BlockDef<BlockState>
 				layout_corrupt = false,
 				agent_by_session = {},
 				starting_sessions = {},
-				last_cmd_seq = 0,
 				seen_cmd_ids = {},
 				seen_cmd_id_order = {},
 				view = view_prefs.view,

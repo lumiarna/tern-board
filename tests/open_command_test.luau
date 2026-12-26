@@ -8,6 +8,7 @@
 --    - 缺少 `scan_paths` 时打开看板但不触发扫描，不创建 `TASKS.md`；
 --    - 仅缺少 `inbox_path`（`scan_paths` 有效）时打开看板并允许只读扫描，不创建 `TASKS.md`。
 
+local command_env = require("../lib/infra/host/command_env")
 local commands = require("../lib/adapter/commands")
 local config = require("../lib/domain/config")
 local const = require("../lib/domain/const")
@@ -127,7 +128,7 @@ test("open opens board.main block in a new tab and triggers scan for configured 
 	local proj = make_configured_project(root)
 	local scan_calls = 0
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -167,7 +168,7 @@ test("open focuses existing board.main pane in current session without opening d
 	local proj = make_configured_project(root)
 	local scan_calls = 0
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -205,7 +206,7 @@ test("open ignores board.main in another session and opens a new tab in current 
 	local root = make_temp_dir("other-session")
 	local proj = make_configured_project(root)
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj, nil
 		end,
@@ -245,7 +246,7 @@ test("open without .tern/board.json opens config guidance empty state and never 
 	local scan_calls = 0
 	local register_calls = 0
 
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			register_calls += 1
 			return nil, "missing config"
@@ -293,7 +294,7 @@ test("open with incomplete .tern/board.json (missing scan_paths or inbox_path) o
 	local proj_inbox_only = state.new_project_state(cfg_inbox_only :: config.BoardConfig, root_inbox_only .. "/data")
 
 	local scan_calls_1a = 0
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj_inbox_only, nil
 		end,
@@ -329,7 +330,7 @@ test("open with incomplete .tern/board.json (missing scan_paths or inbox_path) o
 	local proj_no_scan = state.new_project_state(cfg_no_scan :: config.BoardConfig, root_no_scan .. "/data")
 
 	local scan_calls_1 = 0
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj_no_scan, nil
 		end,
@@ -365,7 +366,7 @@ test("open with incomplete .tern/board.json (missing scan_paths or inbox_path) o
 	local proj_no_inbox = state.new_project_state(cfg_no_inbox :: config.BoardConfig, root_no_inbox .. "/data")
 
 	local scan_calls_2 = 0
-	commands.set_hooks({
+	command_env.set_hooks({
 		register_or_refresh_project = function()
 			return proj_no_inbox, nil
 		end,

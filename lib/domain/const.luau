@@ -17,7 +17,6 @@ const.KV_BOARD_AGENT_STATE = "board_agent_state"
 const.KV_BOARD_CMD = "board_cmd"
 const.KV_BOARD_PANES = "board_panes"
 const.KV_BOARD_SELECTIONS = "board_selections"
-const.KV_BOARD_VIEW_PREFS = "board_view_prefs"
 const.KV_BOARD_PROJECT_STATUS = "board_project_status"
 const.KV_SYNC_STATE = "sync_engine_state"
 const.SYNC_ENGINE_KIND = "sync_engine"
@@ -36,6 +35,10 @@ const.VALID_LANES = {
 	Review = true,
 	Done = true,
 }
+
+function const.is_valid_lane(name: string): boolean
+	return const.VALID_LANES[name] == true
+end
 
 const.ACTIVE_LANES_SET = {
 	Backlog = true,

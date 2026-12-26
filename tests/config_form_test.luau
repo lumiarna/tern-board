@@ -440,7 +440,6 @@ test("board_host config_editor end-to-end flow: missing -> edit -> dirty close g
 		data_dir = function() return "/tmp/tb-data" end,
 		kv_get = function() return nil end,
 		kv_set = function() end,
-		kv_upsert_bounded = function() end,
 		read_text = function(p: string)
 			return files[p], nil
 		end,
@@ -625,7 +624,6 @@ test("external config fix via subscribe_tasks callback exits inline config edito
 		data_dir = function() return "/tmp/tb-data" end,
 		kv_get = function() return nil end,
 		kv_set = function() end,
-		kv_upsert_bounded = function() end,
 		read_text = function() return nil, nil end,
 		write_text = function() return true, nil end,
 		file_exists = function() return false end,
@@ -707,7 +705,6 @@ test("path existence check defers until blur or add-scan-path instead of while t
 		data_dir = function() return "/tmp/tb-data" end,
 		kv_get = function() return nil end,
 		kv_set = function() end,
-		kv_upsert_bounded = function() end,
 		read_text = function() return nil, nil end,
 		write_text = function() return true, nil end,
 		file_exists = function()
@@ -832,7 +829,6 @@ test("R-06: config overlay protocol uses = actions, board.ed-wrap-row, and stand
 		data_dir = function() return "/tmp/tb-data" end,
 		kv_get = function() return nil end,
 		kv_set = function() end,
-		kv_upsert_bounded = function() end,
 		read_text = function(path: string)
 			if path == cfg_path then
 				return cfg_json, nil

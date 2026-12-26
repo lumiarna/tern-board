@@ -279,7 +279,7 @@ function git_worktree.list_repo_worktrees(
 	return out
 end
 
--- 按真实分支名（或兼容旧卡片残留的 `/` -> `-` 形式）从主仓活跃 worktrees 中解析目录路径。
+-- 按真实分支名从主仓活跃 worktrees 中解析目录路径。
 function git_worktree.resolve_dir_for_branch(
 	repo_root: string?,
 	branch: string?,
@@ -297,12 +297,6 @@ function git_worktree.resolve_dir_for_branch(
 	local entries = git_worktree.list_repo_worktrees(repo_root, fs_list, fs_read, fs_exists)
 	for _, entry in ipairs(entries) do
 		if entry.branch == target then
-			return entry.path, true
-		end
-	end
-	local target_sanitized = (target:gsub("[/\\]+", "-"))
-	for _, entry in ipairs(entries) do
-		if entry.branch ~= nil and (entry.branch:gsub("[/\\]+", "-")) == target_sanitized then
 			return entry.path, true
 		end
 	end

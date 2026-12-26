@@ -13,7 +13,8 @@ local path_util = require("../domain/path_util")
 local scanner = require("../app/scanner")
 local source_sync = require("../app/source_sync")
 local state = require("../domain/state")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
+local task_writeback = require("../domain/task_writeback")
 local text = require("../domain/text")
 
 local sync_host = {}
@@ -78,7 +79,7 @@ export type InVmTasksSnapshot = {
 	is_syncing: boolean,
 	scan_incomplete: boolean,
 	has_sync_conflicts: boolean,
-	src_map: { [string]: task_format.SourceTask },
+	src_map: { [string]: task_writeback.SourceTask },
 	duplicate_keys: { [string]: boolean },
 	available_tags: { string },
 }
@@ -90,17 +91,16 @@ export type SyncHostPorts = {
 	create_id_allocator_storage: () -> id_allocator.IdAllocatorStoragePort,
 	read_text: (path: string, max_bytes: number?) -> (string?, string?),
 	write_text: (path: string, content: string) -> (boolean, string?),
-	write_markdown: ((path: string, content: string) -> (boolean, string?))?,
+	write_markdown: (path: string, content: string) -> (boolean, string?),
 	file_exists: (path: string) -> boolean,
 	is_existing_dir: ((path: string) -> boolean)?,
 	fs_list: (path: string) -> { string },
 	fs_read: (path: string, max_bytes: number?) -> string,
-	write_json: (path: string, data: { [string]: any }) -> (boolean, string?, string?),
 	kv_set: (key: string, val: any) -> (),
 	case_insensitive_fs: boolean?,
 	process_run: cmd_ports.ProcessRunFn,
 	json_decode: (raw: string) -> any,
-	json_encode_array: ((arr: { string }) -> string)?,
+	json_encode_array: (arr: { string }) -> string,
 	timer: (ms: number, fn: () -> ()) -> (),
 	now_ms: () -> number,
 	today: (() -> string)?,
@@ -181,7 +181,6 @@ end
 local function install_host_runtimes(p: SyncHostPorts)
 	id_allocator.set_storage(p.create_id_allocator_storage())
 
-	local write_md_fn = p.write_markdown or p.write_text
 	local is_dir_fn = p.is_existing_dir or function(dir_path: string): boolean
 		local ok_l, entries = pcall(p.fs_list, dir_path)
 		return ok_l and type(entries) == "table"
@@ -200,8 +199,8 @@ local function install_host_runtimes(p: SyncHostPorts)
 		read_file = function(path: string, max_bytes: number?): (string?, string?)
 			return p.read_text(path, max_bytes or const.MAX_FILE_BYTES)
 		end,
-		write_markdown = function(path: string, content: string, _cx: WindowCx?): (boolean, string?)
-			return write_md_fn(path, content)
+		write_markdown = function(path: string, content: string): (boolean, string?)
+			return p.write_markdown(path, content)
 		end,
 	})
 
@@ -243,7 +242,7 @@ local function build_auto_start_hints(proj: state.ProjectState): { AutoStartCard
 	local out: { AutoStartCardHint } = {}
 	for id_key, st in pairs(proj.src_map) do
 		if st.auto_start == true and st.lane ~= nil and st.lane ~= "Done" then
-			local links = if st.body ~= "" then task_format.extract_session_links(st.body) else {}
+			local links = if st.body ~= "" then task_body.extract_session_links(st.body) else {}
 			if #links == 0 then
 				table.insert(out, {
 					id_key = id_key,
@@ -326,7 +325,7 @@ function sync_host.build_project_summary(proj: state.ProjectState): SyncProjectS
 		if card_lanes[id_k] == nil then
 			local st = proj.src_map[id_k]
 			if st ~= nil and st.lane ~= nil then
-				local meta = if st.body ~= "" then task_format.parse_body_metadata(st.body) else nil
+				local meta = if st.body ~= "" then task_body.parse_body_metadata(st.body) else nil
 				local first_branch: string? = nil
 				if meta ~= nil then
 					for _, link in ipairs(meta.session_links) do
@@ -405,18 +404,10 @@ local function persist_projects_registry()
 		table.insert(roots, root)
 	end
 	table.sort(roots)
-	if p.json_encode_array ~= nil then
-		local ok_enc, encoded = pcall(p.json_encode_array, roots)
-		if ok_enc and type(encoded) == "string" then
-			p.write_text(p.projects_registry_path(), encoded)
-			return
-		end
+	local ok_enc, encoded = pcall(p.json_encode_array, roots)
+	if ok_enc and type(encoded) == "string" then
+		p.write_text(p.projects_registry_path(), encoded)
 	end
-	local entries: { [string]: any } = {}
-	for pid, proj in pairs(state.projects_by_pid) do
-		entries[pid] = { root = proj.cfg.root }
-	end
-	p.write_json(p.projects_registry_path(), { projects = entries })
 end
 
 local function mark_existing_project_config_fault(norm_root: string, missing: boolean, err_msg: string)
@@ -489,17 +480,9 @@ local function load_persisted_projects()
 		return
 	end
 	local roots: { string } = {}
-	if type(reg.projects) == "table" then
-		for _, entry in pairs(reg.projects) do
-			if type(entry) == "table" and type(entry.root) == "string" and entry.root ~= "" then
-				table.insert(roots, entry.root)
-			end
-		end
-	else
-		for _, r in ipairs(reg) do
-			if type(r) == "string" and r ~= "" then
-				table.insert(roots, r)
-			end
+	for _, r in ipairs(reg) do
+		if type(r) == "string" and r ~= "" then
+			table.insert(roots, r)
 		end
 	end
 	for _, r in ipairs(roots) do
@@ -765,7 +748,7 @@ function sync_host.mutate_card_direct(
 	root: string?,
 	id_key: string,
 	patch: source_sync.CardMutationPatch
-): { ok: boolean, err: string?, conflict: boolean?, card: task_format.SourceTask? }
+): { ok: boolean, err: string?, conflict: boolean?, card: task_writeback.SourceTask? }
 	local proj, proj_err = resolve_project(pid, root)
 	if not proj then
 		return { ok = false, err = proj_err or "project not found" }
@@ -885,7 +868,7 @@ end
 -- Window -> Host RPC 分发（`tern.on("message")`）
 -- ============================================================================
 
-local function count_source_tasks(src_map: { [string]: task_format.SourceTask }?): number
+local function count_source_tasks(src_map: { [string]: task_writeback.SourceTask }?): number
 	if src_map == nil then
 		return 0
 	end
@@ -1038,7 +1021,7 @@ function sync_host.handle_message(ev: any, _cx: any): any
 		end
 		local ok_b, err_b, applied_ids, conflict_ids =
 			source_sync.batch_mutate_cards(proj, updates :: { source_sync.BatchCardMutation }, nil)
-		local updated_tasks: { [string]: task_format.SourceTask } = {}
+		local updated_tasks: { [string]: task_writeback.SourceTask } = {}
 		for _, aid in ipairs(applied_ids) do
 			local lk = aid:lower()
 			if proj.src_map[lk] ~= nil then

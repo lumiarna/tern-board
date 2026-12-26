@@ -53,14 +53,13 @@ export type AgentProbeRuntime = {
 			extra_links: { { session_id: string } }?,
 			exclude_id_key: string?
 		) -> ({ [string]: boolean }, { [string]: string }),
-		mutate_card: (proj: state.ProjectState, id_key: string, patch: any, cx: WindowCx?) -> (boolean, string?),
-		mutate_card_async: ((
+		mutate_card_async: (
 			proj: state.ProjectState,
 			id_key: string,
 			patch: any,
 			cx: WindowCx?,
 			on_done: ((ok: boolean, err: string?, next_cx: WindowCx?) -> ())?
-		) -> ())?,
+		) -> (),
 	},
 	find_pane_info: (cx: WindowCx, pane_id: number?) -> PaneInfo?,
 	get_panes: (cx: WindowCx?) -> { PaneInfo }?,
@@ -287,14 +286,9 @@ function agent_probe.apply_continuation_migration(
 		},
 	}
 	local ports = get_runtime().get_app_ports()
-	if ports.mutate_card_async ~= nil then
-		ports.mutate_card_async(owner_proj, owner_task_id, patch, active_cx, function(ok_m, _err, done_cx)
-			finalize_migration(ok_m, done_cx)
-		end)
-	else
-		local ok_m = ports.mutate_card(owner_proj, owner_task_id, patch, active_cx)
-		finalize_migration(ok_m, active_cx)
-	end
+	ports.mutate_card_async(owner_proj, owner_task_id, patch, active_cx, function(ok_m, _err, done_cx)
+		finalize_migration(ok_m, done_cx)
+	end)
 end
 
 -- 当活跃 omp 会话因 continuation 切换到新 .jsonl 文件时，仅首次读一次文件头缓存

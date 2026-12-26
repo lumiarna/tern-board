@@ -7,7 +7,9 @@ local pane_registry = require("./pane_registry")
 local path_util = require("../../domain/path_util")
 local state = require("../../domain/state")
 local status = require("../../domain/status")
-local task_format = require("../../domain/task_format")
+local task_body = require("../../domain/task_body")
+local task_properties = require("../../domain/task_properties")
+local task_writeback = require("../../domain/task_writeback")
 local text = require("../../domain/text")
 local worktree_index = require("../../domain/worktree_index")
 
@@ -144,21 +146,20 @@ export type AppPorts = {
 		extra_links: { { session_id: string } }?,
 		exclude_id_key: string?
 	) -> ({ [string]: boolean }, { [string]: string }),
-	mutate_card: (proj: state.ProjectState, id_key: string, patch: any, cx: WindowCx?) -> (boolean, string?),
-	mutate_card_async: ((
+	mutate_card_async: (
 		proj: state.ProjectState,
 		id_key: string,
 		patch: any,
 		cx: WindowCx?,
 		on_done: ((ok: boolean, err: string?, next_cx: WindowCx?) -> ())?
-	) -> ())?,
-	get_card_detail_async: ((
+	) -> (),
+	get_card_detail_async: (
 		proj: state.ProjectState,
 		id_key: string,
 		cx: WindowCx?,
-		on_done: (card: task_format.SourceTask?, next_cx: WindowCx?, ok: boolean?) -> ()
-	) -> ())?,
-	build_omp_start_command: ((model: string?) -> (string?, string?))?,
+		on_done: (card: task_writeback.SourceTask?, next_cx: WindowCx?, ok: boolean?) -> ()
+	) -> (),
+	build_omp_start_command: (model: string?) -> (string?, string?),
 	kv_get: (key: string) -> any,
 }
 
@@ -528,7 +529,7 @@ end
 function command_env.project_card(
 	proj: state.ProjectState,
 	id_key: string,
-	src_task: task_format.SourceTask?,
+	src_task: task_writeback.SourceTask?,
 	fallback_tags: { string }?,
 	default_lane: string?
 ): CardSnapshot
@@ -569,7 +570,7 @@ end
 local function find_card_by_task_id(
 	proj: state.ProjectState,
 	task_id: string
-): (string?, task_format.SourceTask?)
+): (string?, task_writeback.SourceTask?)
 	local key = task_id:lower()
 	for id_key, src in pairs(proj.src_map) do
 		if id_key == key or (src.id and src.id:lower() == key) then
@@ -593,55 +594,34 @@ function command_env.resolve_card_snapshot_by_id_async(
 	on_done: (
 		norm_key: string?,
 		snap: CardSnapshot?,
-		src_task: task_format.SourceTask?,
+		src_task: task_writeback.SourceTask?,
 		next_cx: WindowCx?
 	) -> ()
 )
 	local norm_key = id_key:lower()
-	local ports = command_env.get_app_ports()
-	if ports.get_card_detail_async ~= nil then
-		ports.get_card_detail_async(
-			proj,
-			norm_key,
-			cx,
-			function(fetched: task_format.SourceTask?, next_cx: WindowCx?, ok: boolean?)
-				if fetched ~= nil then
-					proj.src_map[norm_key] = fetched
-				elseif ok == true then
-					proj.src_map[norm_key] = nil
-					on_done(nil, nil, nil, next_cx)
-					return
-				end
-				local src_task = fetched or proj.src_map[norm_key]
-				if not src_task then
-					on_done(nil, nil, nil, next_cx)
-					return
-				end
-				local snap = command_env.project_card(proj, norm_key, src_task, nil)
-				proj.last_selected_id_key = norm_key
-				proj.last_selected_tags = snap.tags
-				on_done(norm_key, snap, src_task, next_cx)
+	command_env.get_app_ports().get_card_detail_async(
+		proj,
+		norm_key,
+		cx,
+		function(fetched: task_writeback.SourceTask?, next_cx: WindowCx?, ok: boolean?)
+			if fetched ~= nil then
+				proj.src_map[norm_key] = fetched
+			elseif ok == true then
+				proj.src_map[norm_key] = nil
+				on_done(nil, nil, nil, next_cx)
+				return
 			end
-		)
-		return
-	end
-	local rk, snap, src_task = command_env.resolve_card_snapshot_by_id(proj, norm_key)
-	on_done(rk, snap, src_task, cx)
-end
-
-function command_env.resolve_card_snapshot_by_id(
-	proj: state.ProjectState,
-	id_key: string
-): (string?, CardSnapshot?, task_format.SourceTask?)
-	local norm_key = id_key:lower()
-	local src_task = proj.src_map[norm_key]
-	if not src_task then
-		return nil, nil, nil
-	end
-	local snap = command_env.project_card(proj, norm_key, src_task, nil)
-	proj.last_selected_id_key = norm_key
-	proj.last_selected_tags = snap.tags
-	return norm_key, snap, src_task
+			local src_task = fetched or proj.src_map[norm_key]
+			if not src_task then
+				on_done(nil, nil, nil, next_cx)
+				return
+			end
+			local snap = command_env.project_card(proj, norm_key, src_task, nil)
+			proj.last_selected_id_key = norm_key
+			proj.last_selected_tags = snap.tags
+			on_done(norm_key, snap, src_task, next_cx)
+		end
+	)
 end
 
 function command_env.focused_linked_agent_pane(cx: WindowCx): number?
@@ -658,7 +638,7 @@ end
 
 function command_env.resolve_linked_task_for_agent_pane(
 	cx: WindowCx
-): (state.ProjectState?, string?, task_format.SourceTask?, { string }?)
+): (state.ProjectState?, string?, task_writeback.SourceTask?, { string }?)
 	local pane = command_env.find_pane_info(cx, cx.session:focused())
 	if not pane or pane.kind ~= "agent" or status.is_remote_pane(pane :: any) then
 		return nil, nil, nil, nil
@@ -720,7 +700,7 @@ function command_env.close_card_session_panes(
 ): { [number]: boolean }
 	local closed: { [number]: boolean } = {}
 	local card_session_keys: { [string]: boolean } = {}
-	for _, link in ipairs(task_format.extract_session_links(body)) do
+	for _, link in ipairs(task_body.extract_session_links(body)) do
 		local key = text.normalize_session_id(link.session_id)
 		if key ~= nil then
 			card_session_keys[key] = true
@@ -807,9 +787,6 @@ function command_env.read_board_selection_for_pane(
 		return nil
 	end
 	local entry = raw[tostring(pane_id)]
-	if type(entry) == "string" and entry ~= "" then
-		return { id_key = entry:lower() }
-	end
 	if type(entry) == "table" then
 		local id_k = if type(entry.id_key) == "string" and entry.id_key ~= "" then entry.id_key:lower() else nil
 		local pid = if type(entry.pid) == "string" and entry.pid ~= "" then entry.pid else nil
@@ -830,18 +807,8 @@ function command_env.prepare_card_snapshot_for_agent_silent(
 	if not ok_target then
 		return nil, err_title, err_detail
 	end
-	local props = task_format.parse_properties(snap.raw_text, nil)
-	local build_start_fn = command_env.get_app_ports().build_omp_start_command
-	local omp_cmd: string? = "omp"
-	local model_err: string? = nil
-	if build_start_fn ~= nil then
-		omp_cmd, model_err = build_start_fn(props.model)
-	elseif props.model ~= nil then
-		local ok_model, err_m = task_format.validate_model_spec(props.model)
-		if not ok_model then
-			omp_cmd, model_err = nil, err_m
-		end
-	end
+	local props = task_properties.parse_properties(snap.raw_text, nil)
+	local omp_cmd, model_err = command_env.get_app_ports().build_omp_start_command(props.model)
 	if not omp_cmd then
 		return nil, "模型配置无效", model_err
 	end
@@ -853,7 +820,7 @@ function command_env.prepare_card_snapshot_for_agent_silent(
 		mapped_target = mapped_target,
 		tern_session_plan = tern_session_plan,
 		agent_cwd = agent_cwd,
-		prompt = task_format.compose_agent_prompt(props.clean_title, snap.body),
+		prompt = task_body.compose_agent_prompt(props.clean_title, snap.body),
 		model = props.model,
 		omp_command = omp_cmd,
 		source_agent_pane = nil,
@@ -885,7 +852,7 @@ function command_env.find_and_ensure_selected_card_async(
 	on_done: (
 		proj: state.ProjectState?,
 		id_key: string?,
-		src_task: task_format.SourceTask?,
+		src_task: task_writeback.SourceTask?,
 		tags: { string }?,
 		next_cx: WindowCx?
 	) -> ()
@@ -916,35 +883,25 @@ function command_env.find_and_ensure_selected_card_async(
 		return
 	end
 
-	local detail_fn = command_env.get_app_ports().get_card_detail_async
-	if detail_fn ~= nil then
-		detail_fn(
-			proj,
-			id_key,
-			cx,
-			function(fetched_task: task_format.SourceTask?, next_cx: WindowCx?, ok: boolean?)
-				if fetched_task ~= nil then
-					proj.src_map[id_key] = fetched_task
-				elseif ok == true then
-					proj.src_map[id_key] = nil
-					on_done(proj, id_key, nil, nil, next_cx or cx)
-					return
-				end
-				local src_task = fetched_task or proj.src_map[id_key]
-				local tags = if src_task then src_task.tags else (proj.last_selected_tags or {})
-				proj.last_selected_id_key = id_key
-				proj.last_selected_tags = tags
-				on_done(proj, id_key, src_task, tags, next_cx or cx)
+	command_env.get_app_ports().get_card_detail_async(
+		proj,
+		id_key,
+		cx,
+		function(fetched_task: task_writeback.SourceTask?, next_cx: WindowCx?, ok: boolean?)
+			if fetched_task ~= nil then
+				proj.src_map[id_key] = fetched_task
+			elseif ok == true then
+				proj.src_map[id_key] = nil
+				on_done(proj, id_key, nil, nil, next_cx or cx)
+				return
 			end
-		)
-		return
-	end
-
-	local src_task = proj.src_map[id_key]
-	local tags = if src_task then src_task.tags else (proj.last_selected_tags or {})
-	proj.last_selected_id_key = id_key
-	proj.last_selected_tags = tags
-	on_done(proj, id_key, src_task, tags, cx)
+			local src_task = fetched_task or proj.src_map[id_key]
+			local tags = if src_task then src_task.tags else (proj.last_selected_tags or {})
+			proj.last_selected_id_key = id_key
+			proj.last_selected_tags = tags
+			on_done(proj, id_key, src_task, tags, next_cx or cx)
+		end
+	)
 end
 
 -- 优先从已关联任务的聚焦 Agent Pane 解析目标卡片（若关联失效则清理并提示中止），否则回退到当前看板选中卡片。
@@ -955,7 +912,7 @@ function command_env.resolve_focused_or_selected_card_async(
 		linked_pane: number?,
 		proj: state.ProjectState?,
 		id_key: string?,
-		src_task: task_format.SourceTask?,
+		src_task: task_writeback.SourceTask?,
 		tags: { string }?,
 		next_cx: WindowCx?
 	) -> ()
@@ -972,28 +929,23 @@ function command_env.resolve_focused_or_selected_card_async(
 			return
 		end
 		if id_key then
-			local detail_fn = command_env.get_app_ports().get_card_detail_async
-			if detail_fn ~= nil then
-				detail_fn(
-					proj,
-					id_key,
-					cx,
-					function(fetched_task: task_format.SourceTask?, next_cx: WindowCx?, ok: boolean?)
-						if fetched_task ~= nil then
-							proj.src_map[id_key] = fetched_task
-						elseif ok == true then
-							proj.src_map[id_key] = nil
-							on_done(false, linked_pane, proj, id_key, nil, nil, next_cx or cx)
-							return
-						end
-						local eff_src = fetched_task or proj.src_map[id_key] or src_task
-						local eff_tags = if eff_src then eff_src.tags else card_tags
-						on_done(false, linked_pane, proj, id_key, eff_src, eff_tags, next_cx or cx)
+			command_env.get_app_ports().get_card_detail_async(
+				proj,
+				id_key,
+				cx,
+				function(fetched_task: task_writeback.SourceTask?, next_cx: WindowCx?, ok: boolean?)
+					if fetched_task ~= nil then
+						proj.src_map[id_key] = fetched_task
+					elseif ok == true then
+						proj.src_map[id_key] = nil
+						on_done(false, linked_pane, proj, id_key, nil, nil, next_cx or cx)
+						return
 					end
-				)
-				return
-			end
-			on_done(false, linked_pane, proj, id_key, src_task, card_tags, cx)
+					local eff_src = fetched_task or proj.src_map[id_key] or src_task
+					local eff_tags = if eff_src then eff_src.tags else card_tags
+					on_done(false, linked_pane, proj, id_key, eff_src, eff_tags, next_cx or cx)
+				end
+			)
 			return
 		end
 	end
@@ -1203,7 +1155,7 @@ function command_env.prepare_selected_card_for_agent_async(
 		linked_pane: number?,
 		proj: state.ProjectState?,
 		id_key: string?,
-		src_task: task_format.SourceTask?,
+		src_task: task_writeback.SourceTask?,
 		card_tags: { string }?,
 		active_cx: WindowCx
 	)
@@ -1288,31 +1240,20 @@ function command_env.advance_card_to_doing_if_needed(
 	if prep.visible_lane == "Backlog" or prep.visible_lane == "Ready" then
 		local prev_lane = prep.visible_lane
 		prep.visible_lane = "Doing"
-		local ports = command_env.get_app_ports()
-		if ports.mutate_card_async ~= nil then
-			ports.mutate_card_async(
-				prep.proj,
-				prep.id_key,
-				{ lane = "Doing" },
-				cx,
-				function(ok: boolean, err: string?, next_cx: WindowCx?)
-					if not ok then
-						prep.visible_lane = prev_lane
-					end
-					if on_done ~= nil then
-						on_done(ok, err, next_cx or cx)
-					end
+		command_env.get_app_ports().mutate_card_async(
+			prep.proj,
+			prep.id_key,
+			{ lane = "Doing" },
+			cx,
+			function(ok: boolean, err: string?, next_cx: WindowCx?)
+				if not ok then
+					prep.visible_lane = prev_lane
 				end
-			)
-			return
-		end
-		local ok, err = ports.mutate_card(prep.proj, prep.id_key, { lane = "Doing" }, cx)
-		if not ok then
-			prep.visible_lane = prev_lane
-		end
-		if on_done ~= nil then
-			on_done(ok, err, cx)
-		end
+				if on_done ~= nil then
+					on_done(ok, err, next_cx or cx)
+				end
+			end
+		)
 		return
 	end
 	if on_done ~= nil then

@@ -1,8 +1,9 @@
 --!strict
--- Layer 2: JSON 持久化（format = 1 校验与 .corrupt 损坏隔离）、cx.docs 缓冲同步与 KV 读写原语。
+-- Layer 2: JSON 持久化（format = 1 校验与 .corrupt 损坏隔离）、严格父目录写盘与 KV 读写原语。
 
 local const = require("../../domain/const")
 local id_allocator = require("../../domain/id_allocator")
+local path_util = require("../../domain/path_util")
 local paths = require("./paths")
 
 local store = {}
@@ -158,8 +159,8 @@ end
 
 function store.write_text(path: string, content: string, custom_ops: FsOps?): (boolean, string?)
 	local ops = resolve_ops(custom_ops)
-	local parent = paths.parent_dir(path)
-	if parent and parent ~= "" and parent ~= "." and not paths.is_root(parent) then
+	local parent = path_util.parent_dir(path)
+	if parent and parent ~= "" and parent ~= "." and not path_util.is_root(parent) then
 		pcall(ops.mkdir, parent)
 	end
 	local ok, err = pcall(ops.write, path, content)
@@ -209,7 +210,7 @@ function store.write_json(path: string, data: { [string]: any }, custom_ops: FsO
 	if encoded:sub(-1) ~= "\n" then
 		encoded = encoded .. "\n"
 	end
-	local parent = paths.parent_dir(path)
+	local parent = path_util.parent_dir(path)
 	if parent and parent ~= "" and parent ~= "." then
 		pcall(ops.mkdir, parent)
 	end
@@ -223,7 +224,7 @@ end
 -- 校验目标路径父目录已存在后再写入（不自动 `mkdir` 跨级创建目录，满足 FM-4）。
 function store.write_text_existing_parent(path: string, content: string, custom_ops: FsOps?): (boolean, string?)
 	local ops = resolve_ops(custom_ops)
-	local parent = paths.parent_dir(path)
+	local parent = path_util.parent_dir(path)
 	if parent and parent ~= "" and parent ~= "." and parent ~= "/" then
 		local ok_ex, exists = pcall(ops.exists, parent)
 		if not ok_ex or not exists then
@@ -243,12 +244,6 @@ function store.write_text_existing_parent(path: string, content: string, custom_
 	return true, nil
 end
 
--- 将外部 Markdown 笔记写入磁盘（严禁自动创建跨级不存在父目录，且严禁插件侧整缓冲 `cx.docs:write`/`save` 覆盖，
--- 已打开的 Tern `file` 块由宿主原生文件监听器安全处理重载）。
-function store.write_markdown(path: string, content: string, _cx: WindowCx?, custom_ops: FsOps?): (boolean, string?)
-	return store.write_text_existing_parent(path, content, custom_ops)
-end
-
 -- 为 Domain `id_allocator.IdAllocatorStoragePort` 提供基于磁盘 `<data>/next-id` 的具体实现。
 function store.create_id_allocator_storage(): id_allocator.IdAllocatorStoragePort
 	return {
@@ -266,7 +261,7 @@ function store.create_id_allocator_storage(): id_allocator.IdAllocatorStoragePor
 			return store.write_text(npath, id_allocator.format_next_id(next_num), custom_ops :: FsOps?)
 		end,
 		resolve_data_root = function(data_root: string?): string
-			return if data_root and data_root ~= "" then paths.normalize(data_root) else paths.data_dir()
+			return if data_root and data_root ~= "" then path_util.normalize(data_root) else paths.data_dir()
 		end,
 	}
 end

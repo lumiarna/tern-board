@@ -16,7 +16,7 @@ local const = require("../lib/domain/const")
 local source_sync = require("../lib/app/source_sync")
 local state = require("../lib/domain/state")
 local sync_client = require("../lib/adapter/sync_client")
-local task_format = require("../lib/domain/task_format")
+local task_writeback = require("../lib/domain/task_writeback")
 
 local cases = 0
 local function equal(actual: any, expected: any, label: string)
@@ -107,7 +107,7 @@ end
 local function seed_src_map_from_files(proj: state.ProjectState, files: { [string]: string })
 	proj.src_map = {}
 	for path, content in pairs(files) do
-		local tasks = task_format.parse_source_tasks(content, path, nil, nil)
+		local tasks = task_writeback.parse_source_tasks(content, path, nil, nil)
 		for _, st in ipairs(tasks) do
 			if st.id_status == "valid" and st.id_key then
 				proj.src_map[st.id_key] = st
@@ -282,7 +282,7 @@ test("execute_clean_done_tasks_async deletes external source tasks, bumps epoch,
 	assert(proj.src_map["a11"] ~= nil, "A11 kept in proj.src_map")
 
 	-- 后续全量扫描不再重导已删除的 A10
-	local rescanned_tasks = task_format.parse_source_tasks(files[src_file], src_file, "work", {})
+	local rescanned_tasks = task_writeback.parse_source_tasks(files[src_file], src_file, "work", {})
 	local scan_res = source_sync.commit_full_scan(proj, rescanned_tasks, proj.epoch, nil, cb)
 	equal(scan_res.invalidated, false, "commit_full_scan succeeds")
 	equal(proj.src_map["a10"], nil, "A10 stays absent after rescan")
@@ -493,7 +493,6 @@ test("config modal clean-done flow: 0 candidates, incomplete scan, cancel/Esc, l
 		data_dir = function() return root .. "/.data" end,
 		kv_get = function(k: string) return kv_store[k] end,
 		kv_set = function(k: string, v: any) kv_store[k] = v end,
-		kv_upsert_bounded = function() end,
 		read_text = function(p: string)
 			if p == cfg_file then
 				return cfg_json, nil

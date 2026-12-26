@@ -5,7 +5,7 @@
 local config = require("../domain/config")
 local state = require("../domain/state")
 local system_gateway = require("../domain/system_gateway")
-local task_format = require("../domain/task_format")
+local task_writeback = require("../domain/task_writeback")
 local worktree_index = require("../domain/worktree_index")
 
 local cmd_ports = {}
@@ -61,8 +61,8 @@ export type CompleteCardResult = {
 	duplicate_blocked: boolean?,
 	task_label: string?,
 	card_title: string?,
-	completed_card: task_format.SourceTask?,
-	next_card: task_format.SourceTask?,
+	completed_card: task_writeback.SourceTask?,
+	next_card: task_writeback.SourceTask?,
 	recurrence_warning: string?,
 	err: string?,
 }
@@ -141,7 +141,6 @@ export type PendingWtMergeRecord = {
 	started_ms: number,
 	trigger_pane_id: number?,
 	trigger_session_id: string?,
-	session_ids: { string }?,
 	body_snapshot: string?,
 	branch_wt_paths: { [string]: string }?,
 }
@@ -399,7 +398,7 @@ export type HostPort = {
 	project_card: (
 		proj: state.ProjectState,
 		id_key: string,
-		src_task: task_format.SourceTask?,
+		src_task: task_writeback.SourceTask?,
 		fallback_tags: { string }?,
 		default_lane: string?
 	) -> CardSnapshot,
@@ -410,7 +409,7 @@ export type HostPort = {
 		on_done: (
 			norm_key: string?,
 			snap: CardSnapshot?,
-			src_task: task_format.SourceTask?,
+			src_task: task_writeback.SourceTask?,
 			next_cx: WindowCx?
 		) -> ()
 	) -> (),
@@ -440,7 +439,7 @@ export type HostPort = {
 		on_done: (
 			ok: boolean,
 			err: string?,
-			new_card: task_format.SourceTask?,
+			new_card: task_writeback.SourceTask?,
 			evicted: boolean?,
 			next_cx: WindowCx?
 		) -> ()
@@ -477,7 +476,7 @@ export type HostPort = {
 			linked_pane: number?,
 			proj: state.ProjectState?,
 			id_key: string?,
-			src_task: task_format.SourceTask?,
+			src_task: task_writeback.SourceTask?,
 			tags: { string }?,
 			next_cx: WindowCx?
 		) -> ()

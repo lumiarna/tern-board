@@ -4,7 +4,9 @@
 
 local const = require("../domain/const")
 local board_model = require("../domain/board_model")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
+local task_properties = require("../domain/task_properties")
+local task_recurrence = require("../domain/task_recurrence")
 local text = require("../domain/text")
 
 local board_cards = {}
@@ -309,7 +311,7 @@ local function build_card_meta_items(
 	end
 
 	if card.recurrence ~= nil and card.recurrence ~= "" then
-		local short_rec, is_supported = task_format.format_recurrence_short(card.recurrence)
+		local short_rec, is_supported = task_recurrence.format_short_label(card.recurrence)
 		if short_rec ~= nil then
 			local tone = if is_supported and not card.is_done then "accent" else "muted"
 			push({
@@ -333,7 +335,7 @@ local function build_card_meta_items(
 		}, "自动派发 ⚡" .. (if has_time then (" " .. auto_label) else ""))
 	end
 
-	if task_format.normalize_on_completion(card.on_completion) == "delete" then
+	if task_properties.normalize_on_completion(card.on_completion) == "delete" then
 		local tone = if card.is_done then "muted" else "warning"
 		push({
 			icon = "trash",
@@ -385,7 +387,7 @@ function board_cards.build_session_row_button(
 	ui: any,
 	card_id_key: string,
 	idx: number,
-	link: task_format.SessionLink,
+	link: task_body.SessionLink,
 	rt_state: string?,
 	opts: SessionRowButtonOptions?
 ): any

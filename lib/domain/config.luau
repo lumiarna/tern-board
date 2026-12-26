@@ -474,9 +474,6 @@ function config.effective_scan_targets(cfg: BoardConfig?): { string }
 	return out
 end
 
-config.match_tag_filter = text.match_tag_filter
-config.matches_sync_tag_filter = text.matches_sync_tag_filter
-
 local function string_lists_equal(a: { string }?, b: { string }?): boolean
 	local la = a or {}
 	local lb = b or {}
@@ -702,7 +699,7 @@ function config.resolve_card_tag_session(cfg: BoardConfig, card_tags: { string }
 				}
 			end
 			for _, cfg_key in ipairs(ordered_cfg_keys) do
-				if not seen_keys[cfg_key] and config.match_tag_filter(cfg_key, { tkey }) then
+				if not seen_keys[cfg_key] and text.match_tag_filter(cfg_key, { tkey }) then
 					seen_keys[cfg_key] = true
 					table.insert(matched_targets, ts_map[cfg_key])
 					table.insert(matched_labels, labels[cfg_key] or ("#" .. cfg_key))

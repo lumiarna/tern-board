@@ -4,7 +4,7 @@
 local const = require("../../domain/const")
 local path_util = require("../../domain/path_util")
 local system_gateway = require("../../domain/system_gateway")
-local task_format = require("../../domain/task_format")
+local task_properties = require("../../domain/task_properties")
 local text = require("../../domain/text")
 local worktree_index = require("../../domain/worktree_index")
 
@@ -414,7 +414,7 @@ function omp.find_new_session_file(
 	fs_list: (string) -> { string },
 	fs_read: (string, number?) -> string,
 	json_decode: (string) -> any,
-	allow_fallback: boolean?
+	allow_fallback: boolean
 ): OmpSessionInfo?
 	local ok, entries = pcall(fs_list, session_dir)
 	if not ok or type(entries) ~= "table" then
@@ -477,7 +477,7 @@ function omp.find_new_session_file(
 			end
 		end
 	end
-	if allow_fallback == false then
+	if not allow_fallback then
 		return nil
 	end
 	return fallback
@@ -843,21 +843,6 @@ local function find_matching_known_worktrees(
 			end
 		end
 	end
-	local sanitized = (branch:gsub("[/\\]+", "-"))
-	for _, wt in ipairs(known_worktrees) do
-		if
-			type(wt) == "table"
-			and type(wt.path) == "string"
-			and wt.path ~= ""
-			and type(wt.branch) == "string"
-			and (wt.branch:gsub("[/\\]+", "-")) == sanitized
-		then
-			if not seen[wt.path] then
-				seen[wt.path] = true
-				table.insert(matched, wt)
-			end
-		end
-	end
 	return matched
 end
 
@@ -1087,7 +1072,7 @@ function omp.build_omp_start_command(model: string?, custom_quote: ((string) -> 
 	if model == nil then
 		return "omp", nil
 	end
-	local ok_model, model_err = task_format.validate_model_spec(model)
+	local ok_model, model_err = task_properties.validate_model_spec(model)
 	if not ok_model then
 		return nil, model_err
 	end

@@ -12,7 +12,8 @@ local path_util = require("../domain/path_util")
 local scanner = require("../app/scanner")
 local source_sync = require("../app/source_sync")
 local state = require("../domain/state")
-local task_format = require("../domain/task_format")
+local task_properties = require("../domain/task_properties")
+local task_writeback = require("../domain/task_writeback")
 
 local sync_client = {}
 
@@ -208,9 +209,9 @@ end
 -- 轻量镜像同步（0 读盘、0 全量解析）
 -- ============================================================================
 
-local function hint_to_source_task(hint: AutoStartCardHint): task_format.SourceTask
+local function hint_to_source_task(hint: AutoStartCardHint): task_writeback.SourceTask
 	local cb = const.LANE_TO_CHECKBOX[hint.lane] or " "
-	local props = task_format.parse_properties(hint.raw_text, cb)
+	local props = task_properties.parse_properties(hint.raw_text, cb)
 	return {
 		path = hint.source_path or "",
 		line = hint.source_line or 0,
@@ -345,7 +346,7 @@ end
 
 local function cache_card_detail(
 	proj: state.ProjectState,
-	src_task: task_format.SourceTask?,
+	src_task: task_writeback.SourceTask?,
 	available_tags: { string }?
 )
 	if src_task ~= nil and src_task.id_key ~= nil and src_task.id_key ~= "" then
@@ -670,7 +671,7 @@ function sync_client.create_card(
 	on_done: (
 		ok: boolean,
 		err: string?,
-		new_card: task_format.SourceTask?,
+		new_card: task_writeback.SourceTask?,
 		evicted: boolean?,
 		next_cx: WindowCx?
 	) -> ()
@@ -707,7 +708,7 @@ function sync_client.get_card_detail(
 	proj: state.ProjectState,
 	id_key: string,
 	cx: WindowCx?,
-	on_done: (src_task: task_format.SourceTask?, next_cx: WindowCx?, ok: boolean?) -> ()
+	on_done: (src_task: task_writeback.SourceTask?, next_cx: WindowCx?, ok: boolean?) -> ()
 )
 	local pid = proj.cfg.pid
 	local norm_key = id_key:lower()

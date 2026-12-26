@@ -5,7 +5,9 @@ local const = require("../domain/const")
 local id_allocator = require("../domain/id_allocator")
 local reconcile_duplicates = require("../domain/reconcile_duplicates")
 local state = require("../domain/state")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
+local task_properties = require("../domain/task_properties")
+local task_writeback = require("../domain/task_writeback")
 
 local source_conflicts = {}
 
@@ -67,7 +69,7 @@ end
 local function collect_used_ids_from_lines(lines: { string }, used_keys: { [string]: boolean })
 	for _, line in ipairs(lines) do
 		if line:find(const.ID_EMOJI, 1, true) ~= nil then
-			local id_st, _, id_key = task_format.parse_id_from_text(line)
+			local id_st, _, id_key = task_properties.parse_id_from_text(line)
 			if id_st == "valid" and id_key then
 				used_keys[id_key:lower()] = true
 			end
@@ -166,7 +168,7 @@ local function plan_single_source_conflict(
 				kind = "replace_id",
 			})
 		elseif entry.action == "strip_session_link" and entry.session_id then
-			local stripped_body, _ = task_format.remove_session_link_from_body(entry.body, entry.session_id)
+			local stripped_body, _ = task_body.remove_session_link_from_body(entry.body, entry.session_id)
 			add_planned_op(target_map, target_order, entry.source_path, {
 				conflict = conflict,
 				entry = entry,
@@ -227,11 +229,11 @@ local function matches_expected_task_block(lines: { string }, op: PlannedSourceO
 		return false
 	end
 	if op.expected_body ~= nil then
-		local ok, _, _, _, _, task_indent, has_callout = task_format.parse_task_line(lines[op.line], false)
+		local ok, _, _, _, _, task_indent, has_callout = task_writeback.parse_task_line(lines[op.line], false)
 		if not ok then
 			return false
 		end
-		local current_body = task_format.extract_body(lines, op.line, task_indent, has_callout)
+		local current_body = task_writeback.extract_body(lines, op.line, task_indent, has_callout)
 		if current_body ~= op.expected_body then
 			return false
 		end
@@ -242,7 +244,7 @@ end
 local function count_task_id_in_content(content: string, id_key: string): number
 	local target = id_key:lower()
 	local count = 0
-	for _, st in ipairs(task_format.parse_source_tasks(content, "", nil, nil)) do
+	for _, st in ipairs(task_writeback.parse_source_tasks(content, "", nil, nil)) do
 		if st.id_status == "valid" and st.id_key ~= nil and st.id_key:lower() == target then
 			count += 1
 		end
@@ -279,11 +281,11 @@ local function execute_planned_file_ops(
 		return
 	end
 
-	local sf = task_format.split_file(content)
+	local sf = task_writeback.split_file(content)
 	collect_used_ids_from_lines(sf.lines, plan.used_keys)
 
 	local valid_ops: { PlannedSourceOp } = {}
-	local line_edits: { task_format.SourceTaskLineEdit } = {}
+	local line_edits: { task_writeback.SourceTaskLineEdit } = {}
 	local winner_guards: { CrossFileWinnerGuard } = {}
 	local winner_before_cache: { [string]: string } = {}
 	local winner_read_failed: { [string]: string } = {}
@@ -410,7 +412,7 @@ local function execute_planned_file_ops(
 		return
 	end
 
-	local updated_content, applied, edit_errs = task_format.apply_source_task_line_edits(content, line_edits)
+	local updated_content, applied, edit_errs = task_writeback.apply_source_task_line_edits(content, line_edits)
 	if not updated_content then
 		for idx, op in ipairs(valid_ops) do
 			if op.is_primary_update then
@@ -529,7 +531,7 @@ local function refresh_memory_after_resolution(
 		end
 		local raw, _ = cb.read_file(fpath)
 		if raw ~= nil then
-			local parsed = task_format.parse_source_tasks(raw, fpath, tag_filter, exclude_tags)
+			local parsed = task_writeback.parse_source_tasks(raw, fpath, tag_filter, exclude_tags)
 			for _, st in ipairs(parsed) do
 				if st.id_status == "valid" and st.id_key ~= nil and st.importable and st.lane ~= nil then
 					proj.src_map[st.id_key] = st

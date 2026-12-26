@@ -597,15 +597,12 @@ local function begin_worktree_creation(prompt_cx: WindowCx, prep: cmd_ports.Prep
 		return
 	end
 
-	local build_start = cmd_ports.agent().build_omp_start_command
-	if build_start ~= nil then
-		local omp_cmd, model_err = build_start(prep.model)
-		if not omp_cmd then
-			prompt_cx:toast("error", "模型配置无效", model_err or "")
-			return
-		end
-		prep.omp_command = omp_cmd
+	local omp_cmd, model_err = cmd_ports.agent().build_omp_start_command(prep.model)
+	if not omp_cmd then
+		prompt_cx:toast("error", "模型配置无效", model_err or "")
+		return
 	end
+	prep.omp_command = omp_cmd
 
 	cmd_ports.host().advance_card_to_doing_if_needed(prep, prompt_cx)
 	state.set_wt_state(prep.proj, "Wt_Creating", nil)

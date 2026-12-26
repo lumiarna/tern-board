@@ -5,7 +5,7 @@
 local const = require("../domain/const")
 local host_sync = require("./board_host_sync")
 local board_model = require("../domain/board_model")
-local task_format = require("../domain/task_format")
+local task_body = require("../domain/task_body")
 local text = require("../domain/text")
 
 type BlockState = host_sync.BlockState
@@ -137,7 +137,7 @@ local function extract_tag_group_and_priority_from_node_id(node_id: string?): (s
 end
 
 local function apply_priority_action(st: BlockState, cx: BlockCx, id_key: string, prio_spec: string)
-	local is_clear = (prio_spec == "clear" or prio_spec == "__clear__" or prio_spec == "")
+	local is_clear = (prio_spec == "clear")
 	local res = host_sync.mutate_card_direct(st, id_key, {
 		priority = if is_clear then false else prio_spec,
 	})
@@ -406,7 +406,7 @@ function M.build_merge_confirm_ui_state(st: BlockState, proj: board_model.BoardP
 	local summary_items: { string } = {}
 	local src_body = if src_task then src_task.body else ""
 	local tgt_body = if tgt_task then tgt_task.body else ""
-	local src_meta = task_format.parse_body_metadata(src_body)
+	local src_meta = task_body.parse_body_metadata(src_body)
 	if text.trim(src_meta.notes) ~= "" then
 		table.insert(summary_items, "将 " .. source_id .. " 的标题与备注追加到 " .. target_id .. " 正文")
 	else
@@ -431,11 +431,11 @@ function M.build_merge_confirm_ui_state(st: BlockState, proj: board_model.BoardP
 
 	-- 统计迁移会话与分支数
 	local tgt_sids: { [string]: boolean } = {}
-	for _, l in ipairs(task_format.extract_session_links(tgt_body)) do
+	for _, l in ipairs(task_body.extract_session_links(tgt_body)) do
 		tgt_sids[l.session_id:lower()] = true
 	end
 	local new_session_count = 0
-	for _, l in ipairs(task_format.extract_session_links(src_body)) do
+	for _, l in ipairs(task_body.extract_session_links(src_body)) do
 		if not tgt_sids[l.session_id:lower()] then
 			tgt_sids[l.session_id:lower()] = true
 			new_session_count += 1
@@ -446,11 +446,11 @@ function M.build_merge_confirm_ui_state(st: BlockState, proj: board_model.BoardP
 	end
 
 	local tgt_branches: { [string]: boolean } = {}
-	for _, br in ipairs(task_format.extract_worktree_branches(tgt_body)) do
+	for _, br in ipairs(task_body.extract_worktree_branches(tgt_body)) do
 		tgt_branches[br] = true
 	end
 	local new_branch_count = 0
-	for _, br in ipairs(task_format.extract_worktree_branches(src_body)) do
+	for _, br in ipairs(task_body.extract_worktree_branches(src_body)) do
 		if not tgt_branches[br] then
 			tgt_branches[br] = true
 			new_branch_count += 1
@@ -556,7 +556,7 @@ end
 -- 日期写回辅助函数
 local function resolve_offset_date(offset_spec: string): string
 	if offset_spec == "clear" then
-		return "__clear__"
+		return "clear"
 	end
 	return board_model.offset_iso_date(host_sync.today_iso(), tonumber(offset_spec) or 0)
 end
@@ -572,7 +572,7 @@ local function apply_date_mutation(
 		then "截止日期"
 		elseif kind == "sched" then "计划日期"
 		else "开始日期"
-	local field_val: string | false = if date_val == "__clear__" then false else date_val
+	local field_val: string | false = if date_val == "clear" then false else date_val
 	local patch: any = if kind == "due"
 		then { due = field_val }
 		elseif kind == "sched" then { scheduled = field_val }

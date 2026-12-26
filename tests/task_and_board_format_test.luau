@@ -1,12 +1,16 @@
 --!strict
--- Layer 2 `task_format` 核心解析、写回、正文元数据、排序与同文件重复 ID 防护测试：
+-- Layer 2 `task_*` 与 `board_model` 核心解析、写回、正文元数据、排序与同文件重复 ID 防护测试：
 -- 1. 13 项标准 Emoji 内联属性（Obsidian Tasks 规范）与零残留 `clean_title`、严格负向边界
 -- 2. Callout 单行约束与缩进正文提取（遇空行即止）
 -- 3. `sanitize_task_line` 原位更新 vs 保序追加与 Done ✅ 自动维护
 -- 4. 按 ID 寻址写回/批量替换/删除（含同文件重复 ID 返回 `duplicate_in_file` 拦截）与顶部 Prepend
--- 5. `task_format.compare_cards` 确定性多级排序、自动派发 ⚡、模型 🤖 与解析缓存隔离
+-- 5. `board_model.compare_cards` 确定性多级排序、自动派发 ⚡、模型 🤖 与解析缓存隔离
 
-local task_format = require("../lib/domain/task_format")
+local board_model = require("../lib/domain/board_model")
+local task_body = require("../lib/domain/task_body")
+local task_properties = require("../lib/domain/task_properties")
+local task_sanitize = require("../lib/domain/task_sanitize")
+local task_writeback = require("../lib/domain/task_writeback")
 local text = require("../lib/domain/text")
 
 local cases = 0
@@ -28,7 +32,7 @@ end
 test("parse_properties extracts all 13 Obsidian Tasks Emoji properties and ignores Dataview/Native/non-intersection/non-strict forms", function()
 	local raw_emoji =
 		"Implement dual-channel sync 🔺 ➕ 2026-11-01 🛫 2026-11-02 ⏳ 2026-11-03 📅 2026-11-08 #tern-board #dev/luau <mark>#ui</mark> ⛔ A1, A2 🔁 every 2 weeks 🏁 keep ✅ 2026-11-08 ❌ 2026-11-07 🆔 A42"
-	local p1 = task_format.parse_properties(raw_emoji, "x")
+	local p1 = task_properties.parse_properties(raw_emoji, "x")
 	equal(p1.status, "x", "emoji status")
 	equal(p1.priority, "1", "emoji priority 🔺 -> 1")
 	equal(p1.created, "2026-11-01", "emoji created")
@@ -50,7 +54,7 @@ test("parse_properties extracts all 13 Obsidian Tasks Emoji properties and ignor
 
 	-- Dataview & Native syntax are NOT parsed and stay intact in clean_title
 	local raw_dv = "Fix parser [priority:: 2] [due:: 2026-10-10] [id:: B99] #backend"
-	local p2 = task_format.parse_properties(raw_dv, "/")
+	local p2 = task_properties.parse_properties(raw_dv, "/")
 	equal(p2.priority, nil, "dataview priority ignored")
 	equal(p2.due, nil, "dataview due ignored")
 	equal(p2.id, nil, "dataview id ignored")
@@ -59,7 +63,7 @@ test("parse_properties extracts all 13 Obsidian Tasks Emoji properties and ignor
 	equal(p2.clean_title, "Fix parser [priority:: 2] [due:: 2026-10-10] [id:: B99]", "dataview preserved as text")
 
 	local raw_native = "Native task @priority(3) @due(2026-11-05) @id(A7)"
-	local p3 = task_format.parse_properties(raw_native, "<")
+	local p3 = task_properties.parse_properties(raw_native, "<")
 	equal(p3.priority, nil, "native priority ignored")
 	equal(p3.due, nil, "native due ignored")
 	equal(p3.id, nil, "native id ignored")
@@ -68,13 +72,13 @@ test("parse_properties extracts all 13 Obsidian Tasks Emoji properties and ignor
 
 	-- Removed non-intersection properties (⏰ time, leading HH:MM - HH:MM, (@...) reminder) stay in clean_title
 	local raw_removed = "09:00 - 10:30 Meeting ⏰ [09:00 - 10:30] (@2026-11-08 09:00) (@09:00) 🆔 R1"
-	local p4 = task_format.parse_properties(raw_removed, " ")
+	local p4 = task_properties.parse_properties(raw_removed, " ")
 	equal(p4.id, "R1", "id still parsed beside removed properties")
 	equal(p4.clean_title, "09:00 - 10:30 Meeting ⏰ [09:00 - 10:30] (@2026-11-08 09:00) (@09:00)", "time and reminder preserved as text")
 
 	-- Obsidian Tasks DefaultTaskSerializer.ts rules: optional space (' *') and ⌛/📆/🗓 alt symbols are accepted
 	local raw_no_space = "No space ➕2026-11-01 🛫2026-11-02 ⌛2026-11-03 📆2026-11-08 ✅2026-11-08 ❌2026-11-07 ⛔A1 🔁every day 🏁keep 🆔A9"
-	local p5 = task_format.parse_properties(raw_no_space, " ")
+	local p5 = task_properties.parse_properties(raw_no_space, " ")
 	equal(p5.created, "2026-11-01", "optional-space created parsed")
 	equal(p5.start_date, "2026-11-02", "optional-space start parsed")
 	equal(p5.scheduled, "2026-11-03", "optional-space ⌛ scheduled parsed")
@@ -88,28 +92,28 @@ test("parse_properties extracts all 13 Obsidian Tasks Emoji properties and ignor
 	equal(p5.id_status, "valid", "optional-space id is valid")
 	equal(p5.clean_title, "No space", "optional-space tokens stripped from clean_title")
 
-	local p_alt_due2 = task_format.parse_properties("Spiral calendar 🗓 2026-12-25", " ")
+	local p_alt_due2 = task_properties.parse_properties("Spiral calendar 🗓 2026-12-25", " ")
 	equal(p_alt_due2.due, "2026-12-25", "🗓 due alt parsed")
 	equal(p_alt_due2.clean_title, "Spiral calendar", "🗓 stripped from clean_title")
 
 	-- Compact back-to-back emoji dates without space between them
-	local p_compact_dates = task_format.parse_properties("任务 📅2026-12-25⌛2026-12-24", " ")
+	local p_compact_dates = task_properties.parse_properties("任务 📅2026-12-25⌛2026-12-24", " ")
 	equal(p_compact_dates.due, "2026-12-25", "compact adjacent due parsed")
 	equal(p_compact_dates.scheduled, "2026-12-24", "compact adjacent scheduled parsed")
 	equal(p_compact_dates.clean_title, "任务", "compact adjacent dates stripped from clean_title")
 
 	-- Strict YYYY-MM-DD date matching (rejects DD-MM-YYYY and ISO timestamp)
 	local raw_bad_dates = "Bad dates 📅 25-12-2026 ✅ 2026-12-25T21:52:22 🛫 20-12-2026"
-	local p6 = task_format.parse_properties(raw_bad_dates, " ")
+	local p6 = task_properties.parse_properties(raw_bad_dates, " ")
 	equal(p6.due, nil, "DD-MM-YYYY due ignored")
 	equal(p6.completion, nil, "ISO timestamp completion ignored")
 	equal(p6.start_date, nil, "DD-MM-YYYY start ignored")
 	equal(p6.clean_title, raw_bad_dates, "bad dates preserved as text")
 
 	-- Invalid ID or bare trailing 🆔 still yields invalid
-	local p_inv_zh = task_format.parse_properties("非法ID 🆔 中文", " ")
+	local p_inv_zh = task_properties.parse_properties("非法ID 🆔 中文", " ")
 	equal(p_inv_zh.id_status, "invalid", "non-ASCII id is invalid")
-	local p_inv_bare = task_format.parse_properties("裸ID 🆔", " ")
+	local p_inv_bare = task_properties.parse_properties("裸ID 🆔", " ")
 	equal(p_inv_bare.id_status, "invalid", "bare trailing 🆔 is invalid")
 end)
 
@@ -130,7 +134,7 @@ test("parse_source_tasks enforces Callout single-line constraint and stops body 
 		"- [-] Cancelled task #tern-board 🆔 A4",
 	}, "\n")
 
-	local tasks = task_format.parse_source_tasks(md, "/vault/Tasks.md", "tern-board")
+	local tasks = task_writeback.parse_source_tasks(md, "/vault/Tasks.md", "tern-board")
 	equal(#tasks, 4, "4 top-level tasks parsed (sub-tasks stay inside A2 body)")
 
 	-- Callout task A1: single-line constraint
@@ -169,7 +173,7 @@ end)
 test("sanitize_task_line updates properties in-place, preserves 15 attributes, and handles Done transition", function()
 	local orig = "Write spec ⏫ ➕ 2026-11-01 🛫 2026-11-02 📅 2026-11-05 #tern-board 🆔 A10"
 	-- Update due in-place and move to Done
-	local done_line = task_format.sanitize_task_line(orig, {
+	local done_line = task_sanitize.sanitize_task_line(orig, {
 		due = "2026-11-09",
 		lane = "Done",
 		today = "2026-11-08",
@@ -182,7 +186,7 @@ test("sanitize_task_line updates properties in-place, preserves 15 attributes, a
 	)
 
 	-- Move out of Done and clear due
-	local reopened_line = task_format.sanitize_task_line(done_line, {
+	local reopened_line = task_sanitize.sanitize_task_line(done_line, {
 		due = false,
 		lane = "Doing",
 		today = "2026-11-08",
@@ -195,7 +199,7 @@ test("sanitize_task_line updates properties in-place, preserves 15 attributes, a
 	)
 
 	-- Editing clean_title preserves all non-editable inline attributes
-	local retitled = task_format.sanitize_task_line(reopened_line, {
+	local retitled = task_sanitize.sanitize_task_line(reopened_line, {
 		clean_title = "Updated spec title",
 		tags = { "tern-board", "urgent" },
 		id = "A10",
@@ -210,7 +214,7 @@ end)
 -- 4. ID-addressed `replace_task_by_id` / `remove_task_by_id` & `prepend_tasks_to_file`
 test("replace_task_by_id, remove_task_by_id, and prepend_tasks_to_file respect frontmatter, H1, BOM, and CRLF", function()
 	local src = "\239\187\191---\r\ntitle: Tasks\r\n---\r\n\r\n# My Project Tasks\r\n\r\n- [ ] Existing task ➕ 2026-11-01 #tern-board 🆔 A1\r\n    Old note\r\n"
-	local prepended = task_format.prepend_tasks_to_file(src, {
+	local prepended = task_writeback.prepend_tasks_to_file(src, {
 		{
 			lane = "Ready",
 			raw_text = "Prepended task ➕ 2026-11-08 #tern-board 🆔 A2",
@@ -219,14 +223,14 @@ test("replace_task_by_id, remove_task_by_id, and prepend_tasks_to_file respect f
 	})
 	-- Verify BOM and CRLF preserved, and A2 is inserted right after `# My Project Tasks\r\n\r\n` before A1
 	equal(prepended:sub(1, 3), "\239\187\191", "BOM preserved on prepend")
-	local tasks = task_format.parse_source_tasks(prepended, "/vault/Tasks.md", "tern-board")
+	local tasks = task_writeback.parse_source_tasks(prepended, "/vault/Tasks.md", "tern-board")
 	equal(#tasks, 2, "2 tasks after prepend")
 	equal(tasks[1].id, "A2", "A2 is first task in file (prepended at top)")
 	equal(tasks[1].lane, "Ready", "A2 lane is Ready ([<])")
 	equal(tasks[2].id, "A1", "A1 is second task in file")
 
 	-- Replace A1 by ID (even though its line number shifted down after prepend!)
-	local replaced, rep_err = task_format.replace_task_by_id(
+	local replaced, rep_err = task_writeback.replace_task_by_id(
 		prepended,
 		"a1",
 		"Done",
@@ -234,14 +238,14 @@ test("replace_task_by_id, remove_task_by_id, and prepend_tasks_to_file respect f
 		"Updated note"
 	)
 	equal(rep_err, nil, "replace_task_by_id succeeded without line number cache")
-	local after_rep = task_format.parse_source_tasks(replaced :: string, "/vault/Tasks.md", "tern-board")
+	local after_rep = task_writeback.parse_source_tasks(replaced :: string, "/vault/Tasks.md", "tern-board")
 	equal(after_rep[2].lane, "Done", "A1 updated to Done")
 	equal(after_rep[2].body, "Updated note", "A1 body updated")
 
 	-- Remove A2 by ID
-	local removed, rem_err = task_format.remove_task_by_id(replaced :: string, "a2")
+	local removed, rem_err = task_writeback.remove_task_by_id(replaced :: string, "a2")
 	equal(rem_err, nil, "remove_task_by_id succeeded")
-	local after_rem = task_format.parse_source_tasks(removed :: string, "/vault/Tasks.md", "tern-board")
+	local after_rem = task_writeback.parse_source_tasks(removed :: string, "/vault/Tasks.md", "tern-board")
 	equal(#after_rem, 1, "only 1 task remains after removing A2")
 	equal(after_rem[1].id, "A1", "remaining task is A1")
 end)
@@ -255,7 +259,7 @@ test("append_or_update_session_link consumes standalone worktree branch and warn
 	}, "\n")
 
 	-- Link session with worktree branch `feat-wt` (untitled initially)
-	local b1 = task_format.append_or_update_session_link(
+	local b1 = task_body.append_or_update_session_link(
 		body,
 		"11111111-2222-3333-4444-555555555555",
 		nil,
@@ -268,7 +272,7 @@ test("append_or_update_session_link consumes standalone worktree branch and warn
 	)
 
 	-- Later heal title in-place
-	local b2 = task_format.append_or_update_session_link(
+	local b2 = task_body.append_or_update_session_link(
 		b1,
 		"11111111-2222-3333-4444-555555555555",
 		"Implement worktree flow",
@@ -281,12 +285,12 @@ test("append_or_update_session_link consumes standalone worktree branch and warn
 	)
 
 	-- Extract worktree branches includes inline branch
-	local branches = task_format.extract_worktree_branches(b2)
+	local branches = task_body.extract_worktree_branches(b2)
 	equal(#branches, 1, "1 branch extracted")
 	equal(branches[1], "feat-wt", "extracted inline branch feat-wt")
 
 	-- Done cleanup removes `🌿 feat-wt` from inline `💬` link while keeping `💬 <uuid> <title>`
-	local b3, removed = task_format.remove_worktree_branch_from_body(b2, "feat-wt")
+	local b3, removed = task_body.remove_worktree_branch_from_body(b2, "feat-wt")
 	equal(removed, true, "branch removed flag")
 	equal(
 		b3,
@@ -295,8 +299,8 @@ test("append_or_update_session_link consumes standalone worktree branch and warn
 	)
 end)
 
--- 6. `task_format.compare_cards` 统一确定性排序：completed desc -> due asc -> priority asc (nil=3.5) -> scheduled asc (nil first) -> start_date asc (nil first) -> created desc -> id_key lex desc
-test("task_format.compare_cards 按 7 级确定性规则稳定排序卡片", function()
+-- 6. `board_model.compare_cards` 统一确定性排序：completed desc -> due asc -> priority asc (nil=3.5) -> scheduled asc (nil first) -> start_date asc (nil first) -> created desc -> id_key lex desc
+test("board_model.compare_cards 按 7 级确定性规则稳定排序卡片", function()
 	local done_doc = table.concat({
 		"- [x] Older done task ✅ 2026-11-01 ➕ 2026-10-15 🆔 A1",
 		"- [x] Newer done later due ✅ 2026-11-09 📅 2026-11-15 ➕ 2026-10-25 🆔 A2",
@@ -306,8 +310,8 @@ test("task_format.compare_cards 按 7 级确定性规则稳定排序卡片", fun
 		"- [x] No done date task a4 ➕ 2026-10-30 🆔 A4",
 		"- [x] No done date task a5 ➕ 2026-10-30 🆔 A5",
 	}, "\n")
-	local done_cards = task_format.parse_source_tasks(done_doc, "/vault/Done.md", nil, nil)
-	table.sort(done_cards, task_format.compare_cards)
+	local done_cards = task_writeback.parse_source_tasks(done_doc, "/vault/Done.md", nil, nil)
+	table.sort(done_cards, board_model.compare_cards)
 
 	equal(#done_cards, 7, "7 cards in Done")
 	equal(done_cards[1].id, "A3", "1st done: ✅ 2026-11-09 📅 2026-11-10 (due val first)")
@@ -337,8 +341,8 @@ test("task_format.compare_cards 按 7 级确定性规则稳定排序卡片", fun
 		"- [ ] No due prio 4 🔽 ➕ 2026-11-09 🆔 B4",
 		"- [ ] No due prio 5 ⏬ ➕ 2026-11-09 🆔 B5",
 	}, "\n")
-	local backlog_cards = task_format.parse_source_tasks(backlog_doc, "/vault/Backlog.md", nil, nil)
-	table.sort(backlog_cards, task_format.compare_cards)
+	local backlog_cards = task_writeback.parse_source_tasks(backlog_doc, "/vault/Backlog.md", nil, nil)
+	table.sort(backlog_cards, board_model.compare_cards)
 
 	equal(#backlog_cards, 17, "17 cards in Backlog")
 	equal(backlog_cards[1].id, "A13", "1st: 📅 2026-11-12 priority 3")
@@ -367,7 +371,7 @@ test("task_format.compare_cards 按 7 级确定性规则稳定排序卡片", fun
 		{ id_key = "2" },
 		{ id_key = "a100" },
 	}
-	table.sort(mixed_cards, task_format.compare_cards)
+	table.sort(mixed_cards, board_model.compare_cards)
 	equal(mixed_cards[1].id_key, "100", "numeric id desc: 100 first")
 	equal(mixed_cards[2].id_key, "99", "numeric id desc: 99 second")
 	equal(mixed_cards[3].id_key, "2", "numeric id desc: 2 third")
@@ -375,7 +379,7 @@ test("task_format.compare_cards 按 7 级确定性规则稳定排序卡片", fun
 	equal(mixed_cards[5].id_key, "a100", "non-numeric lex desc a5 > a100")
 
 	-- 所有键完全相同时保持严格弱序返回 false
-	equal(task_format.compare_cards({ id_key = "a1" }, { id_key = "a1" }), false, "equal keys return false")
+	equal(board_model.compare_cards({ id_key = "a1" }, { id_key = "a1" }), false, "equal keys return false")
 end)
 
 -- 6b. 同文件重复 Task ID 检测与写回/删除拦截（FM-5）
@@ -392,7 +396,7 @@ test("find_task_in_content_by_id、replace_tasks_by_ids 与 remove_task_by_id �
 	}, "\n") .. "\n"
 
 	-- 唯一 ID 精准定位
-	local u1, u1_err = task_format.find_task_in_content_by_id(dup_doc, "u1", "/vault/Sprint.md")
+	local u1, u1_err = task_writeback.find_task_in_content_by_id(dup_doc, "u1", "/vault/Sprint.md")
 	equal(u1_err, nil, "unique U1 found without error")
 	assert(u1 ~= nil, "U1 SourceTask returned")
 	if u1 then
@@ -402,24 +406,24 @@ test("find_task_in_content_by_id、replace_tasks_by_ids 与 remove_task_by_id �
 	end
 
 	-- 缺失 ID 返回 not_found
-	local missing_task, missing_err = task_format.find_task_in_content_by_id(dup_doc, "z99", "/vault/Sprint.md")
+	local missing_task, missing_err = task_writeback.find_task_in_content_by_id(dup_doc, "z99", "/vault/Sprint.md")
 	equal(missing_task, nil, "missing ID returns nil")
 	equal(missing_err, "not_found", "missing ID returns not_found")
 
 	-- 同文件重复 ID 返回 duplicate_in_file
-	local dup_task, dup_err = task_format.find_task_in_content_by_id(dup_doc, "d1", "/vault/Sprint.md")
+	local dup_task, dup_err = task_writeback.find_task_in_content_by_id(dup_doc, "d1", "/vault/Sprint.md")
 	equal(dup_task, nil, "duplicate D1 returns nil")
 	equal(dup_err, "duplicate_in_file", "duplicate D1 returns duplicate_in_file")
 
 	-- 单卡 replace_task_by_id 与 remove_task_by_id 拒绝改写同文件重复 ID
-	local rep_dup, rep_dup_err = task_format.replace_task_by_id(dup_doc, "d1", "Done", "Should fail 🆔 D1", "")
+	local rep_dup, rep_dup_err = task_writeback.replace_task_by_id(dup_doc, "d1", "Done", "Should fail 🆔 D1", "")
 	equal(rep_dup, nil, "replace_task_by_id blocks duplicate_in_file")
 	assert(
 		type(rep_dup_err) == "string" and rep_dup_err:find("duplicate task ID", 1, true) ~= nil,
 		"replace_task_by_id error explains duplicate task ID"
 	)
 
-	local rem_dup, rem_dup_err = task_format.remove_task_by_id(dup_doc, "d1")
+	local rem_dup, rem_dup_err = task_writeback.remove_task_by_id(dup_doc, "d1")
 	equal(rem_dup, nil, "remove_task_by_id blocks duplicate_in_file")
 	assert(
 		type(rem_dup_err) == "string" and rem_dup_err:find("duplicate task ID", 1, true) ~= nil,
@@ -427,7 +431,7 @@ test("find_task_in_content_by_id、replace_tasks_by_ids 与 remove_task_by_id �
 	)
 
 	-- 批量 replace_tasks_by_ids 跳过重复 ID D1 并在 dup_keys 汇报，同时允许唯一 ID U1 正常写回并刷新快照
-	local updated, applied, refreshed, dup_keys = task_format.replace_tasks_by_ids(
+	local updated, applied, refreshed, dup_keys = task_writeback.replace_tasks_by_ids(
 		dup_doc,
 		{
 			u1 = {
@@ -454,13 +458,13 @@ test("find_task_in_content_by_id、replace_tasks_by_ids 与 remove_task_by_id �
 		equal(refreshed["u1"].body, "new body u1", "refreshed U1 body updated")
 	end
 	-- 确认两条 D1 原文纹丝不动
-	local after_tasks = task_format.parse_source_tasks(updated :: string, "/vault/Sprint.md", nil, nil)
+	local after_tasks = task_writeback.parse_source_tasks(updated :: string, "/vault/Sprint.md", nil, nil)
 	equal(#after_tasks, 3, "both D1 copies preserved intact alongside updated U1")
 	equal(after_tasks[2].clean_title, "First copy of D1", "first D1 untouched")
 	equal(after_tasks[3].clean_title, "Second copy of D1", "second D1 untouched")
 
 	-- 批量 remove_tasks_by_ids 同样跳过 D1 并删除 U1
-	local after_rem, rem_cnt, rem_keys, rem_dups = task_format.remove_tasks_by_ids(updated :: string, { "u1", "d1" })
+	local after_rem, rem_cnt, rem_keys, rem_dups = task_writeback.remove_tasks_by_ids(updated :: string, { "u1", "d1" })
 	assert(after_rem ~= nil, "batch remove removes unique U1")
 	equal(rem_cnt, 1, "only 1 unique task removed")
 	equal(rem_keys["u1"], true, "U1 removed")
@@ -478,7 +482,7 @@ test("parse_source_tasks respects multi-value exclude_tag_keys with exclusion pr
 		"  Note mentioning #blocked and #work/icebox in body",
 	}, "\n")
 
-	local tasks = task_format.parse_source_tasks(doc, "/vault/notes.md", "work", { "work/icebox", "blocked", "tmp*" })
+	local tasks = task_writeback.parse_source_tasks(doc, "/vault/notes.md", "work", { "work/icebox", "blocked", "tmp*" })
 	equal(#tasks, 6, "all 6 source tasks parsed")
 	equal(tasks[1].importable, true, "normal #work task importable")
 	equal(tasks[2].importable, false, "#work/icebox excluded despite #work include")
@@ -488,7 +492,7 @@ test("parse_source_tasks respects multi-value exclude_tag_keys with exclusion pr
 	equal(tasks[6].importable, true, "body-only #blocked/#work/icebox does not trigger exclusion")
 
 	-- Without default_tag, only exclude_tag_keys filter out tasks
-	local tasks_no_default = task_format.parse_source_tasks(
+	local tasks_no_default = task_writeback.parse_source_tasks(
 		"- [ ] Plain task\n- [ ] Archived task #archive/2026\n",
 		"/vault/plain.md",
 		nil,
@@ -501,7 +505,7 @@ end)
 
 test("auto_start (⚡/⚡️) parses as inline property, strips from clean_title, ignores body, and preserves on edit", function()
 	local raw_tms = "/skill:daily-report 生成每日构建日报 ⚡ ⏳ 2026-12-19 ➕ 2026-12-19 🆔 S20261219"
-	local p_tms = task_format.parse_properties(raw_tms, " ")
+	local p_tms = task_properties.parse_properties(raw_tms, " ")
 	equal(p_tms.auto_start, true, "Scheduled S20261219 auto_start true")
 	equal(p_tms.clean_title, "/skill:daily-report 生成每日构建日报", "clean_title strips ⚡")
 	equal(p_tms.scheduled, "2026-12-19", "scheduled intact")
@@ -509,27 +513,27 @@ test("auto_start (⚡/⚡️) parses as inline property, strips from clean_title
 	equal(p_tms.id, "S20261219", "id intact")
 
 	local raw_vs16 = "⚡️ 前置闪电任务 🆔 A1"
-	local p_vs16 = task_format.parse_properties(raw_vs16, " ")
+	local p_vs16 = task_properties.parse_properties(raw_vs16, " ")
 	equal(p_vs16.auto_start, true, "⚡️ with U+FE0F recognized")
 	equal(p_vs16.clean_title, "前置闪电任务", "clean_title strips ⚡️")
 
 	local raw_mid = "巡检 ⚡ 日报 🆔 A2"
-	local p_mid = task_format.parse_properties(raw_mid, " ")
+	local p_mid = task_properties.parse_properties(raw_mid, " ")
 	equal(p_mid.auto_start, true, "middle ⚡ recognized")
 	equal(p_mid.clean_title, "巡检 日报", "middle ⚡ stripped without double space")
 
 	local raw_plain = "普通任务 ➕ 2026-12-19 🆔 A3"
-	local p_plain = task_format.parse_properties(raw_plain, " ")
+	local p_plain = task_properties.parse_properties(raw_plain, " ")
 	equal(p_plain.auto_start, false, "plain task auto_start false")
 
 	-- Editing title/due/tags via sanitize_task_line preserves ⚡ in-place
-	local edited = task_format.sanitize_task_line(raw_tms, {
+	local edited = task_sanitize.sanitize_task_line(raw_tms, {
 		clean_title = "/skill:daily-report 生成新版日报",
 		due = "2026-12-20",
 		tags = { "daily" },
 	})
 	assert(edited:find("⚡", 1, true) ~= nil, "sanitize_task_line preserves ⚡")
-	local p_edited = task_format.parse_properties(edited, " ")
+	local p_edited = task_properties.parse_properties(edited, " ")
 	equal(p_edited.auto_start, true, "edited task keeps auto_start = true")
 	equal(p_edited.clean_title, "/skill:daily-report 生成新版日报", "edited clean_title updated")
 	equal(p_edited.due, "2026-12-20", "edited due updated")
@@ -540,7 +544,7 @@ test("auto_start (⚡/⚡️) parses as inline property, strips from clean_title
 		"    正文里提到 ⚡ 不应触发自动执行",
 		"- [ ] 标题带闪电 ⚡ 🆔 A5",
 	}, "\n")
-	local src_tasks = task_format.parse_source_tasks(src_doc, "/vault/Scheduled.md", nil, nil)
+	local src_tasks = task_writeback.parse_source_tasks(src_doc, "/vault/Scheduled.md", nil, nil)
 	equal(#src_tasks, 2, "2 source tasks parsed")
 	equal(src_tasks[1].auto_start, false, "body-only ⚡ keeps SourceTask.auto_start = false")
 	equal(src_tasks[2].auto_start, true, "title ⚡ sets SourceTask.auto_start = true")
@@ -550,7 +554,7 @@ end)
 
 test("model (🤖 <model>) parses as inline property, strips from clean_title, preserves on edit, and guards adjacent tokens", function()
 	local raw_role = "/skill:daily-report 生成每日构建日报 ⚡ 🤖 neon ⏳ 2026-12-19 ➕ 2026-12-19 🆔 S20261219"
-	local p_role = task_format.parse_properties(raw_role, " ")
+	local p_role = task_properties.parse_properties(raw_role, " ")
 	equal(p_role.auto_start, true, "auto_start true alongside 🤖")
 	equal(p_role.model, "neon", "role model extracted")
 	equal(p_role.clean_title, "/skill:daily-report 生成每日构建日报", "clean_title strips ⚡ and 🤖 neon")
@@ -559,50 +563,50 @@ test("model (🤖 <model>) parses as inline property, strips from clean_title, p
 	equal(p_role.id, "S20261219", "id intact")
 
 	local raw_slug = "重构解析器 🤖 antigravity-acp-provider/gemini-4-neon:xhigh #core 🆔 M1"
-	local p_slug = task_format.parse_properties(raw_slug, " ")
+	local p_slug = task_properties.parse_properties(raw_slug, " ")
 	equal(p_slug.model, "antigravity-acp-provider/gemini-4-neon:xhigh", "full slug + effort extracted")
 	equal(p_slug.clean_title, "重构解析器", "clean_title strips full slug")
 	equal(#p_slug.tags, 1, "tag after 🤖 preserved")
 	equal(p_slug.tags[1], "core", "tag name intact")
 
 	local raw_compact = "🤖️opus:high 紧凑写法 🆔 M2"
-	local p_compact = task_format.parse_properties(raw_compact, " ")
+	local p_compact = task_properties.parse_properties(raw_compact, " ")
 	equal(p_compact.model, "opus:high", "🤖️ without space parsed")
 	equal(p_compact.clean_title, "紧凑写法", "clean_title strips 🤖️opus:high")
 
 	-- Bare 🤖 before another emoji or #tag yields empty string without eating the neighbor
-	local p_bare_emoji = task_format.parse_properties("缺模型 🤖 ⏳ 2026-12-19 🆔 M3", " ")
+	local p_bare_emoji = task_properties.parse_properties("缺模型 🤖 ⏳ 2026-12-19 🆔 M3", " ")
 	equal(p_bare_emoji.model, "", "bare 🤖 before emoji yields empty model string")
 	equal(p_bare_emoji.scheduled, "2026-12-19", "⏳ not eaten by bare 🤖")
 	equal(p_bare_emoji.clean_title, "缺模型", "bare 🤖 stripped from clean_title")
 
-	local p_bare_tag = task_format.parse_properties("缺模型 🤖 #daily 🆔 M4", " ")
+	local p_bare_tag = task_properties.parse_properties("缺模型 🤖 #daily 🆔 M4", " ")
 	equal(p_bare_tag.model, "", "bare 🤖 before #tag yields empty model string")
 	equal(#p_bare_tag.tags, 1, "#daily not eaten by bare 🤖")
 	equal(p_bare_tag.tags[1], "daily", "#daily tag intact")
 
 	local raw_bare_bracket = "缺模型 🤖 [note] 🆔 M4a"
-	local p_bare_bracket = task_format.parse_properties(raw_bare_bracket, " ")
+	local p_bare_bracket = task_properties.parse_properties(raw_bare_bracket, " ")
 	equal(p_bare_bracket.model, "", "bare 🤖 before [note] yields empty model string")
 	equal(p_bare_bracket.clean_title, "缺模型 [note]", "[note] not eaten by bare 🤖")
-	local edited_bare_bracket = task_format.sanitize_task_line(raw_bare_bracket, { clean_title = "改名" })
+	local edited_bare_bracket = task_sanitize.sanitize_task_line(raw_bare_bracket, { clean_title = "改名" })
 	equal(edited_bare_bracket, "改名 🤖 🆔 M4a", "sanitize_task_line preserves bare 🤖 and ID")
 
-	local p_bare_at = task_format.parse_properties("缺模型 🤖 @alice 🆔 M4b", " ")
+	local p_bare_at = task_properties.parse_properties("缺模型 🤖 @alice 🆔 M4b", " ")
 	equal(p_bare_at.model, "", "bare 🤖 before @alice yields empty model string")
 	equal(p_bare_at.clean_title, "缺模型 @alice", "@alice not eaten by bare 🤖")
 
-	local p_plain = task_format.parse_properties("普通任务 🆔 M5", " ")
+	local p_plain = task_properties.parse_properties("普通任务 🆔 M5", " ")
 	equal(p_plain.model, nil, "plain task has model = nil")
 
 	-- Editing title/due/tags via sanitize_task_line preserves 🤖 <spec>
-	local edited = task_format.sanitize_task_line(raw_role, {
+	local edited = task_sanitize.sanitize_task_line(raw_role, {
 		clean_title = "/skill:daily-report 生成新版日报",
 		due = "2026-12-20",
 		tags = { "daily" },
 	})
 	assert(edited:find("🤖 neon", 1, true) ~= nil, "sanitize_task_line preserves 🤖 neon")
-	local p_edited = task_format.parse_properties(edited, " ")
+	local p_edited = task_properties.parse_properties(edited, " ")
 	equal(p_edited.model, "neon", "edited task keeps model = neon")
 	equal(p_edited.auto_start, true, "edited task keeps auto_start = true")
 	equal(p_edited.clean_title, "/skill:daily-report 生成新版日报", "edited clean_title updated")
@@ -613,7 +617,7 @@ test("model (🤖 <model>) parses as inline property, strips from clean_title, p
 		"    正文提到 🤖 neon 不应生效",
 		"- [ ] 标题带模型 🤖 slow 🆔 M7",
 	}, "\n")
-	local src_tasks = task_format.parse_source_tasks(src_doc, "/vault/Scheduled.md", nil, nil)
+	local src_tasks = task_writeback.parse_source_tasks(src_doc, "/vault/Scheduled.md", nil, nil)
 	equal(#src_tasks, 2, "2 source tasks parsed")
 	equal(src_tasks[1].model, nil, "body-only 🤖 keeps SourceTask.model = nil")
 	equal(src_tasks[2].model, "slow", "title 🤖 sets SourceTask.model = slow")
@@ -655,12 +659,12 @@ test("parse_source_tasks 内容缓存隔离调用方对返回对象的修改", f
 	end
 	local src_raw = table.concat(src_lines, "\n") .. "\n"
 
-	local t1 = task_format.parse_source_tasks(src_raw, "/tmp/cache-src.md", nil, { "iteration" })
+	local t1 = task_writeback.parse_source_tasks(src_raw, "/tmp/cache-src.md", nil, { "iteration" })
 	equal(#t1, 35, "parses all 35 tasks")
 	t1[1].raw_text = "MUTATED"
 	t1[1].id = "BROKEN"
 
-	local t2 = task_format.parse_source_tasks(src_raw, "/tmp/cache-src.md", nil, { "iteration" })
+	local t2 = task_writeback.parse_source_tasks(src_raw, "/tmp/cache-src.md", nil, { "iteration" })
 	equal(t2[1].id, "S1", "source cache isolates caller mutations via shallow clone")
 	assert(t2[1].raw_text ~= "MUTATED", "cached raw_text stays intact")
 end)
@@ -668,19 +672,19 @@ end)
 test("R-04 非 Callout 多行正文写回滤除空行，防止 extract_body 重读截断备注与元数据", function()
 	local sid = "11111111-2222-3333-4444-555555555555"
 	local body_with_blanks = "第一段备注\n\n   \n第二段备注\n💬 " .. sid .. " 🌿 feat/keep 会话"
-	local prepended = task_format.prepend_tasks_to_file("", {
+	local prepended = task_writeback.prepend_tasks_to_file("", {
 		{
 			lane = "Doing",
 			raw_text = "多行任务 #work 🆔 M1",
 			body = body_with_blanks,
 		},
 	})
-	local parsed1 = task_format.parse_source_tasks(prepended, "/vault/M.md", "work")
+	local parsed1 = task_writeback.parse_source_tasks(prepended, "/vault/M.md", "work")
 	equal(#parsed1, 1, "prepended task parsed cleanly")
 	assert(parsed1[1].body:find("第二段备注", 1, true) ~= nil, "prepend preserved notes after blank line")
 	assert(parsed1[1].body:find(sid, 1, true) ~= nil, "prepend preserved 💬 metadata after blank line")
 
-	local replaced, rep_err = task_format.replace_task_by_id(
+	local replaced, rep_err = task_writeback.replace_task_by_id(
 		prepended,
 		"m1",
 		"Doing",
@@ -688,17 +692,17 @@ test("R-04 非 Callout 多行正文写回滤除空行，防止 extract_body 重�
 		"段落A\n\n\t\n段落B\n💬 " .. sid .. " 🌿 feat/keep 会话"
 	)
 	equal(rep_err, nil, "replace_task_by_id succeeded")
-	local parsed2 = task_format.parse_source_tasks(replaced :: string, "/vault/M.md", "work")
+	local parsed2 = task_writeback.parse_source_tasks(replaced :: string, "/vault/M.md", "work")
 	equal(#parsed2, 1, "replaced task parsed cleanly")
 	assert(parsed2[1].body:find("段落B", 1, true) ~= nil, "replace preserved notes after blank line")
-	local links = task_format.extract_session_links(parsed2[1].body)
+	local links = task_body.extract_session_links(parsed2[1].body)
 	equal(#links, 1, "session link preserved after blank lines folded")
 	equal(links[1].worktree_branch, "feat/keep", "branch preserved")
 end)
 
 test("R-11 增量标签补丁无损保留标题内 <mark>/<font> 高亮并支持 tags_add/tags_remove", function()
 	local raw = '<mark>重点任务</mark> <font color="#ff0000">紧急</font> #work <mark>#ui</mark> 📅 2026-12-30 🆔 H1'
-	local updated = task_format.sanitize_task_line(raw, {
+	local updated = task_sanitize.sanitize_task_line(raw, {
 		tags_add = { "api" },
 		tags_remove = { "ui" },
 	})
@@ -711,28 +715,28 @@ end)
 
 test("R-17 & D1-15: 💬 仅认合法 UUID/provider:id 且日期拒绝非法历法日 2026-02-30", function()
 	local s_uuid, t_uuid, br_uuid =
-		task_format.parse_session_link_line("💬 01a282e5-39d1-710e-9801-ac75c126f1f8 🌿 feat-1 标题")
+		task_body.parse_session_link_line("💬 01a282e5-39d1-710e-9801-ac75c126f1f8 🌿 feat-1 标题")
 	equal(s_uuid, "01a282e5-39d1-710e-9801-ac75c126f1f8", "UUID accepted")
 	equal(br_uuid, "feat-1", "UUID inline branch parsed")
 	equal(t_uuid, "标题", "UUID title parsed")
 
-	local s_prov, t_prov = task_format.parse_session_link_line("💬 claude:sess_01.a 讨论")
+	local s_prov, t_prov = task_body.parse_session_link_line("💬 claude:sess_01.a 讨论")
 	equal(s_prov, "claude:sess_01.a", "provider:id accepted")
 	equal(t_prov, "讨论", "provider:id title parsed")
 
-	local s_note = task_format.parse_session_link_line("💬 待和后端对齐接口字段")
+	local s_note = task_body.parse_session_link_line("💬 待和后端对齐接口字段")
 	equal(s_note, nil, "plain Chinese 💬 note not misparsed as session link")
-	local s_eng = task_format.parse_session_link_line("💬 Note: review PR")
+	local s_eng = task_body.parse_session_link_line("💬 Note: review PR")
 	equal(s_eng, nil, "plain English 💬 note not misparsed as session link")
 
-	local meta = task_format.parse_body_metadata("💬 待和后端对齐接口字段\n💬 01a282e5-39d1-710e-9801-ac75c126f1f8 标题")
+	local meta = task_body.parse_body_metadata("💬 待和后端对齐接口字段\n💬 01a282e5-39d1-710e-9801-ac75c126f1f8 标题")
 	equal(meta.notes, "💬 待和后端对齐接口字段", "plain 💬 line retained in notes")
 	equal(#meta.session_links, 1, "only real session link extracted")
 
-	local props_bad = task_format.parse_properties("测试 📅 2026-02-30 ➕ 2026-04-31 🆔 D1", " ")
+	local props_bad = task_properties.parse_properties("测试 📅 2026-02-30 ➕ 2026-04-31 🆔 D1", " ")
 	equal(props_bad.due, nil, "2026-02-30 rejected")
 	equal(props_bad.created, nil, "2026-04-31 rejected")
-	local props_leap = task_format.parse_properties("闰年 📅 2028-02-29 🆔 D2", " ")
+	local props_leap = task_properties.parse_properties("闰年 📅 2028-02-29 🆔 D2", " ")
 	equal(props_leap.due, "2028-02-29", "valid leap day accepted")
 end)
 
