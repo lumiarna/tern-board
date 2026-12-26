@@ -503,7 +503,7 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 			icon = "refresh",
 			busy = is_syncing,
 			size = "md",
-			variant = "default",
+			variant = "quiet",
 			title = "同步",
 			actions = { click = "sync-project" },
 		}),
@@ -511,7 +511,7 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 			key = "btn-config",
 			icon = "settings",
 			size = "md",
-			variant = "default",
+			variant = "quiet",
 			title = "配置",
 			actions = { click = "open-config-editor" },
 		}),
@@ -519,7 +519,7 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 			key = "btn-ai-prio",
 			icon = ai_btn_icon,
 			size = "md",
-			variant = "default",
+			variant = "quiet",
 			title = "调用 AI 分析当前任务并生成优先级建议（预览确认后写回）",
 			actions = { click = "open-ai-prioritize" },
 		}),
@@ -534,7 +534,7 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 	}
 
 	local top_row_items: { any } = {
-		ui.text({ ui.span(ui_state.project_name, "title") }),
+		with_props(ui.text({ ui.span(ui_state.project_name, "title") }), { role = "board.tb-title" }),
 		view_group,
 	}
 	if slice_group ~= nil then
@@ -676,7 +676,10 @@ local function build_priority_group_card(
 		end
 	end
 	if #open_rows == 0 and #done_rows == 0 then
-		table.insert(open_rows, ui.text({ ui.span("暂无任务", "muted") }))
+		table.insert(
+			open_rows,
+			with_props(ui.text({ ui.span("暂无任务", "muted") }), { role = "board.cluster-empty" })
+		)
 	end
 
 	local list_props: { [string]: any } = {
@@ -701,22 +704,20 @@ local function build_priority_group_card(
 	end
 
 	local plain_title = strip_leading_emoji_label(pg.title)
-	local sp = plain_title:find(" ", 1, true)
-	local num_txt = if sp ~= nil then plain_title:sub(1, sp - 1) else plain_title
-	local rest_txt = if sp ~= nil then plain_title:sub(sp) else ""
-	-- 颜色仅承载优先级紧迫语义：最高/高/中分别用错误、警示、强调色阶，其余回归中性灰。
-	local num_style = if pg.priority == "1"
-		then "strong error"
-		elseif pg.priority == "2" then "strong warning"
-		elseif pg.priority == "3" then "strong accent"
-		else "muted"
-	local head_spans = { ui.span(num_txt, num_style), ui.span(rest_txt, "strong") }
+	local head_spans = { ui.span(plain_title, "strong") }
+	local cluster_role = "board.cluster-card board.prio-" .. pg.id
+	if is_none then
+		cluster_role ..= " board.bucket-unassigned"
+	end
+	if pg.total_count == 0 then
+		cluster_role ..= " board.cluster-empty-card"
+	end
 	return ui.card(head_spans, card_body, {
 		key = "pg-" .. pg.id,
 		motionKey = "pg-" .. pg.id,
-		role = if is_none then "board.cluster-card board.bucket-unassigned" else "board.cluster-card",
+		role = cluster_role,
 		tone = nil,
-		meta = tostring(pg.total_count) .. " 条",
+		meta = tostring(pg.total_count),
 		collapsible = true,
 		collapsed = pg.collapsed,
 		drop = "drop-priority",
@@ -861,13 +862,15 @@ local function build_tag_group_card(
 				)
 			end
 		end
-		local head_node = with_props(
-			ui.text({ ui.span(strip_leading_emoji_label(sg.label) .. " (" .. tostring(#sg.cards) .. ")", "muted") }),
-			{
-				key = "tsgh-" .. tg.node_token .. "-" .. sg.priority_group_id,
-				role = "board.date-section-head",
-			}
-		)
+		local is_empty_sg = (#open_rows == 0 and #done_rows == 0)
+		local plain_sg = strip_leading_emoji_label(sg.label)
+		local head_spans = if is_empty_sg
+			then { ui.span(plain_sg, "muted") }
+			else { ui.span(plain_sg, nil), ui.span("  " .. tostring(#sg.cards), "muted") }
+		local head_node = with_props(ui.text(head_spans), {
+			key = "tsgh-" .. tg.node_token .. "-" .. sg.priority_group_id,
+			role = "board.date-section-head board.sg-" .. sg.priority_group_id,
+		})
 		local sg_children: { any } = { head_node }
 		if #open_rows > 0 then
 			table.insert(
@@ -889,7 +892,6 @@ local function build_tag_group_card(
 				}, done_rows)
 			)
 		end
-		local is_empty_sg = (#open_rows == 0 and #done_rows == 0)
 		local sg_node = ui.node("col", {
 			key = "tsg-" .. tg.node_token .. "-" .. sg.priority_group_id,
 			role = if is_empty_sg then "board.date-section board.date-section-empty" else "board.date-section",
@@ -912,12 +914,16 @@ local function build_tag_group_card(
 		)
 	end
 
+	local tag_role = if tg.is_untagged
+		then "board.cluster-card board.tag-cluster board.bucket-unassigned"
+		else "board.cluster-card board.tag-cluster"
 	return ui.card(tg.title, sub_nodes, {
 		key = "tg-" .. tg.node_token,
 		motionKey = "tg-" .. tg.node_token,
-		role = if tg.is_untagged then "board.cluster-card board.bucket-unassigned" else "board.cluster-card",
+		icon = if tg.is_untagged then "inbox" else "tag",
+		role = tag_role,
 		tone = nil,
-		meta = tostring(tg.total_count) .. " 条",
+		meta = tostring(tg.total_count),
 		collapsible = true,
 		collapsed = tg.collapsed,
 		drop = "drop-tag",
@@ -1093,13 +1099,15 @@ local function build_date_view(
 						)
 					end
 				end
-				local head_node = with_props(
-					ui.text({ ui.span(strip_leading_emoji_label(sg.label) .. " (" .. tostring(#sg.cards) .. ")", "muted") }),
-					{
-						key = "sgh-" .. b.key .. "-" .. sg.priority_group_id,
-						role = "board.date-section-head",
-					}
-				)
+				local is_empty_sg = (#open_rows == 0 and #done_rows == 0)
+				local plain_sg = strip_leading_emoji_label(sg.label)
+				local head_spans = if is_empty_sg
+					then { ui.span(plain_sg, "muted") }
+					else { ui.span(plain_sg, nil), ui.span("  " .. tostring(#sg.cards), "muted") }
+				local head_node = with_props(ui.text(head_spans), {
+					key = "sgh-" .. b.key .. "-" .. sg.priority_group_id,
+					role = "board.date-section-head board.sg-" .. sg.priority_group_id,
+				})
 				local sg_children: { any } = { head_node }
 				if #open_rows > 0 then
 					local list_props: { [string]: any } = {
@@ -1119,7 +1127,6 @@ local function build_date_view(
 						}, done_rows)
 					)
 				end
-				local is_empty_sg = (#open_rows == 0 and #done_rows == 0)
 				-- 使用 col 而非 section，避免 Tern section 默认左侧缩进与竖线挤压卡片宽度导致操作按钮换行。
 				local sg_node = ui.node("col", {
 					key = "sg-" .. b.key .. "-" .. sg.priority_group_id,
@@ -1144,14 +1151,21 @@ local function build_date_view(
 			)
 		end
 		local bucket_meta = if b.key == "1_hard_due" and b.total > 3
-			then (tostring(b.total) .. " 条 · 超健康线 3 条")
-			else (tostring(b.total) .. " 条")
+			then (tostring(b.total) .. " · 超健康线 3 条")
+			else tostring(b.total)
 		local is_unplanned = (b.key == "6_unplanned")
+		local date_role = "board.cluster-card board.date-" .. b.key
+		if is_unplanned then
+			date_role ..= " board.bucket-unassigned"
+		end
+		if b.total == 0 then
+			date_role ..= " board.cluster-empty-card"
+		end
 		table.insert(bucket_items, {
 			node = ui.card(strip_leading_emoji_label(b.label), sub_nodes, {
 				key = "bucket-" .. b.key,
 				motionKey = "bucket-" .. b.key,
-				role = if is_unplanned then "board.cluster-card board.bucket-unassigned" else "board.cluster-card",
+				role = date_role,
 				tone = b.tone,
 				meta = bucket_meta,
 				collapsible = true,
@@ -1218,8 +1232,11 @@ local function build_ai_config_phase(ui: any, ai_state: AiUiState): (string, { a
 	end
 	table.insert(
 		body_nodes,
-		ui.text({
-			ui.span("AI 会先给出优先级建议，确认勾选后才写回 Markdown。", "muted"),
+		ui.node("row", { key = "ai-config-hint", role = "board.ai-hint" }, {
+			ui.node("icon", { name = "info", tone = "muted", role = "board.ai-hint-icon" }),
+			ui.text({
+				ui.span("AI 会先给出优先级建议，确认勾选后才写回 Markdown。", "muted"),
+			}),
 		})
 	)
 	if ai_state.candidate_count == 0 then
@@ -1476,6 +1493,7 @@ local function build_ai_prioritize_modal(ui: any, ai_state: AiUiState): any
 
 	local overlay_props: { [string]: any } = {
 		key = "modal-ai-prioritize",
+		role = "board.modal-ai-prioritize",
 		anchor = "center",
 		size = "md",
 		modal = true,
@@ -1665,14 +1683,15 @@ local EDITOR_PRIORITY_SPECS = {
 	{ key = "5", label = "最低" },
 }
 
-local function build_editor_field_group(ui: any, key: string, label: string, children: { any }): any
+local function build_editor_field_group(ui: any, key: string, label: string, children: { any }, extra_role: string?): any
 	local nodes: { any } = {
 		with_props(ui.text({ ui.span(label, "muted") }), { key = key .. "-label", role = "board.ed-label" }),
 	}
 	for _, n in ipairs(children) do
 		table.insert(nodes, n)
 	end
-	return ui.node("col", { key = key, role = "board.ed-group" }, nodes)
+	local role = if extra_role ~= nil then ("board.ed-group " .. extra_role) else "board.ed-group"
+	return ui.node("col", { key = key, role = role }, nodes)
 end
 
 local function build_editor_date_field(
@@ -1735,11 +1754,15 @@ local function build_editor_date_field(
 		)
 	end
 
+	local extra_role = if kind == "start"
+		then "board.ed-inline-group board.ed-section-start"
+		else "board.ed-inline-group"
 	return build_editor_field_group(
 		ui,
 		key_prefix .. "-field",
 		field_label,
-		{ with_props(ui.row(row_items), { key = key_prefix .. "-row", role = "board.ed-date-row" }) }
+		{ with_props(ui.row(row_items), { key = key_prefix .. "-row", role = "board.ed-date-row" }) },
+		extra_role
 	)
 end
 
@@ -1895,6 +1918,7 @@ local function build_task_editor_overlay(
 		key = "editor-lane-Done",
 		icon = "check",
 		size = "sm",
+		role = "board.ed-done-btn",
 		on = ed.is_done,
 		title = if ed.is_done
 			then "当前已完成（点击左侧活跃泳道可重开）"
@@ -1954,7 +1978,7 @@ local function build_task_editor_overlay(
 				})
 			)
 		end
-		table.insert(tag_nodes, with_props(ui.row(chip_btns), { key = "editor-tag-chips", role = "board.ed-wrap-row" }))
+		table.insert(tag_nodes, with_props(ui.row(chip_btns), { key = "editor-tag-chips", role = "board.ed-wrap-row board.ed-tag-chips" }))
 	end
 	local tag_text = ed.tag_input or ""
 	local tag_cursor = if type(ed.tag_input_cursor) == "number"
@@ -1998,7 +2022,7 @@ local function build_task_editor_overlay(
 			text = notes_text,
 			cursor = notes_cursor,
 			maxLines = 8,
-			placeholder = "补充备注…（完整保留 💬/🌿 元数据）",
+			placeholder = "补充备注…（自动保留关联会话与分支信息）",
 			role = "board.ed-editor",
 		}),
 	}
@@ -2075,7 +2099,7 @@ local function build_task_editor_overlay(
 				actions = { click = "editor-pick-session" },
 			}),
 		}
-		table.insert(session_nodes, with_props(ui.row(wf_btns), { key = "editor-workflow-row", role = "board.ed-wrap-row" }))
+		table.insert(session_nodes, with_props(ui.row(wf_btns), { key = "editor-workflow-row", role = "board.ed-wrap-row board.ed-workflow-row" }))
 	end
 
 	-- 5. 周期重复（`🔁`，原生 `select` 下拉，10 项受控白名单；非受控规则原样展示且不静默覆盖）
@@ -2211,21 +2235,21 @@ local function build_task_editor_overlay(
 		close_x,
 		foot,
 		build_editor_field_group(ui, "editor-title-field", "标题", title_nodes),
-		build_editor_field_group(ui, "editor-lane-field", "泳道", lane_nodes),
+		build_editor_field_group(ui, "editor-lane-field", "泳道", lane_nodes, "board.ed-inline-group board.ed-section-start"),
 		build_editor_field_group(ui, "editor-priority-field", "优先级", {
 			ui.node("buttons", { key = "editor-priority-group", variant = "joined", size = "sm" }, prio_btns),
-		}),
+		}, "board.ed-inline-group"),
 		build_editor_date_field(ui, "start", today, ed.start_date, ed.start_open == true, ed.start_month),
 		build_editor_date_field(ui, "sched", today, ed.scheduled, ed.scheduled_open == true, ed.scheduled_month),
 		build_editor_date_field(ui, "due", today, ed.due, ed.due_open == true, ed.due_month),
-		build_editor_field_group(ui, "editor-recurrence-field", "周期重复", recurrence_nodes),
-		build_editor_field_group(ui, "editor-on-completion-field", "完成动作", on_completion_nodes),
-		build_editor_field_group(ui, "editor-auto-start-field", "自动启动", auto_start_nodes),
-		build_editor_field_group(ui, "editor-tags-field", "标签", tag_nodes),
+		build_editor_field_group(ui, "editor-recurrence-field", "周期重复", recurrence_nodes, "board.ed-inline-group"),
+		build_editor_field_group(ui, "editor-on-completion-field", "完成动作", on_completion_nodes, "board.ed-inline-group"),
+		build_editor_field_group(ui, "editor-auto-start-field", "自动启动", auto_start_nodes, "board.ed-inline-group"),
+		build_editor_field_group(ui, "editor-tags-field", "标签", tag_nodes, "board.ed-section-start"),
 		build_editor_field_group(ui, "editor-notes-field", "备注", notes_nodes),
 	}
 	if #session_nodes > 0 then
-		table.insert(body_nodes, build_editor_field_group(ui, "editor-sessions-field", "会话与操作", session_nodes))
+		table.insert(body_nodes, build_editor_field_group(ui, "editor-sessions-field", "会话与操作", session_nodes, "board.ed-section-start"))
 	end
 
 	local overlay_props: { [string]: any } = {

@@ -53,19 +53,44 @@ local function cursor_if_focused(
 	return resolve_cursor(s, raw_cursor)
 end
 
-local function section_group(ui: any, key: string, title: string, nodes: { any }): any
+local function section_group(ui: any, key: string, title: string, nodes: { any }, extra_role: string?): any
 	local children: { any } = {
-		ui.text({ ui.span(title, "strong") }),
+		with_props(ui.text({ ui.span(title, "strong") }), { role = "board.cfg-section-head" }),
 	}
 	for _, n in ipairs(nodes) do
 		table.insert(children, n)
 	end
-	return ui.node("col", { key = key, role = "board.ed-group board.cfg-section" }, children)
+	local role = if extra_role ~= nil
+		then ("board.ed-group board.cfg-section " .. extra_role)
+		else "board.ed-group board.cfg-section"
+	return ui.node("col", { key = key, role = role }, children)
 end
 
-local function field_group(ui: any, key: string, label: string, nodes: { any }): any
+local function field_group(
+	ui: any,
+	key: string,
+	label: string,
+	nodes: { any },
+	code_key: string?,
+	required: boolean?
+): any
+	local head_items: { any } = {
+		with_props(ui.text({ ui.span(label, nil) }), { role = "board.cfg-field-title" }),
+	}
+	if code_key ~= nil and code_key ~= "" then
+		table.insert(
+			head_items,
+			with_props(ui.text({ ui.span(code_key, "muted") }), { role = "board.cfg-field-key" })
+		)
+	end
+	if required == true then
+		table.insert(
+			head_items,
+			with_props(ui.text({ ui.span("必填", "accent") }), { role = "board.cfg-field-req" })
+		)
+	end
 	local children: { any } = {
-		ui.text({ ui.span(label, "muted") }),
+		with_props(ui.row(head_items), { role = "board.cfg-field-label" }),
 	}
 	for _, n in ipairs(nodes) do
 		table.insert(children, n)
@@ -90,8 +115,9 @@ local function build_scan_paths_field(ui: any, state: ConfigEditorUiState): any
 		if can_remove then
 			table.insert(
 				row_items,
-				ui.button("×", {
+				ui.button("", {
 					key = "cfg-rm-scan-path-" .. tostring(row.id),
+					icon = "x",
 					size = "sm",
 					variant = "quiet",
 					title = "删除该扫描路径",
@@ -119,8 +145,9 @@ local function build_scan_paths_field(ui: any, state: ConfigEditorUiState): any
 		rows,
 		with_props(
 			ui.row({
-				ui.button("+ 添加路径", {
+				ui.button("添加路径", {
 					key = "cfg-add-scan-path",
+					icon = "plus",
 					size = "sm",
 					variant = "default",
 					actions = { click = "config-add-scan-path" },
@@ -132,7 +159,7 @@ local function build_scan_paths_field(ui: any, state: ConfigEditorUiState): any
 	if state.validation.scan_paths_error ~= nil then
 		table.insert(rows, ui.text({ ui.span(state.validation.scan_paths_error, "error") }))
 	end
-	return field_group(ui, "cfg-field-scan-paths", "扫描路径（sync.scan_paths，可选）", rows)
+	return field_group(ui, "cfg-field-scan-paths", "扫描路径", rows, "sync.scan_paths")
 end
 
 local function build_exclude_tags_field(ui: any, state: ConfigEditorUiState): any
@@ -186,7 +213,7 @@ local function build_exclude_tags_field(ui: any, state: ConfigEditorUiState): an
 	elseif state.validation.exclude_tags_warning ~= nil then
 		table.insert(nodes, ui.text({ ui.span("⚠ " .. state.validation.exclude_tags_warning, "warning") }))
 	end
-	return field_group(ui, "cfg-field-exclude-tags", "排除标签（sync.exclude_tags，可选）", nodes)
+	return field_group(ui, "cfg-field-exclude-tags", "排除标签", nodes, "sync.exclude_tags")
 end
 
 local function build_tag_sessions_field(ui: any, state: ConfigEditorUiState): any
@@ -217,8 +244,9 @@ local function build_tag_sessions_field(ui: any, state: ConfigEditorUiState): an
 				cursor = cursor_if_focused(state, cwd_key, row.cwd, state.cursors[cwd_key]),
 				placeholder = "工作目录（如 ~/repo）",
 			}),
-			ui.button("×", {
+			ui.button("", {
 				key = "cfg-rm-ts-" .. tostring(row.id),
+				icon = "x",
 				size = "sm",
 				variant = "quiet",
 				title = "删除该标签路由",
@@ -260,8 +288,9 @@ local function build_tag_sessions_field(ui: any, state: ConfigEditorUiState): an
 		rows,
 		with_props(
 			ui.row({
-				ui.button("+ 添加路由", {
+				ui.button("添加路由", {
 					key = "cfg-add-tag-session",
+					icon = "plus",
 					size = "sm",
 					variant = "default",
 					actions = { click = "config-add-tag-session" },
@@ -270,7 +299,7 @@ local function build_tag_sessions_field(ui: any, state: ConfigEditorUiState): an
 			{ key = "cfg-ts-actions", role = "board.cfg-inline-actions" }
 		)
 	)
-	return field_group(ui, "cfg-field-tag-sessions", "标签路由（agent.tag_sessions，可选）", rows)
+	return field_group(ui, "cfg-field-tag-sessions", "标签路由", rows, "agent.tag_sessions")
 end
 
 function M.format_clean_done_skip_summary(plan: source_sync.CleanDonePlan): string
@@ -374,7 +403,7 @@ local function build_maintenance_section(ui: any, state: ConfigEditorUiState): a
 		table.insert(nodes, ui.text({ ui.span(state.clean_done_message, tone) }))
 	end
 
-	return section_group(ui, "cfg-sec-maintenance", "维护操作", nodes)
+	return section_group(ui, "cfg-sec-maintenance", "维护操作", nodes, "board.cfg-section-danger")
 end
 
 function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
@@ -456,11 +485,11 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 
 	table.insert(
 		body_nodes,
-		section_group(ui, "cfg-sec-sync", "任务源与同步（sync）", {
-			field_group(ui, "cfg-field-inbox", "收件箱文件（sync.inbox_path，必填）", inbox_nodes),
+		section_group(ui, "cfg-sec-sync", "任务源与同步", {
+			field_group(ui, "cfg-field-inbox", "收件箱文件", inbox_nodes, "sync.inbox_path", true),
 			build_scan_paths_field(ui, state),
-			field_group(ui, "cfg-field-interval", "扫描间隔（sync.scan_interval，可选）", interval_nodes),
-			field_group(ui, "cfg-field-default-tag", "默认标签（sync.default_tag，可选）", default_tag_nodes),
+			field_group(ui, "cfg-field-interval", "扫描间隔", interval_nodes, "sync.scan_interval"),
+			field_group(ui, "cfg-field-default-tag", "默认标签", default_tag_nodes, "sync.default_tag"),
 			build_exclude_tags_field(ui, state),
 		})
 	)
@@ -481,8 +510,8 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 
 	table.insert(
 		body_nodes,
-		section_group(ui, "cfg-sec-agent", "Agent 与会话路由（agent）", {
-			field_group(ui, "cfg-field-agent-cwd", "默认工作目录（agent.cwd，可选）", agent_cwd_nodes),
+		section_group(ui, "cfg-sec-agent", "Agent 与会话路由", {
+			field_group(ui, "cfg-field-agent-cwd", "默认工作目录", agent_cwd_nodes, "agent.cwd"),
 			build_tag_sessions_field(ui, state),
 		})
 	)

@@ -107,13 +107,13 @@ function board_cards.estimate_card_weight(card: board_model.CardProjection, is_s
 		or card.auto_start == true
 		or #card.tags > 0
 		or card.start_after_due
-	local h = if has_meta then 55 else 38
-	h += (title_lines - 1) * 16.5
+	local h = if has_meta then 64 else 44
+	h += (title_lines - 1) * 18
 	if not card.is_done and #card.session_links > 0 then
-		h += #card.session_links * 30
+		h += #card.session_links * 31
 	end
 	if is_selected == true then
-		h += if card.is_done then 32 else 101
+		h += if card.is_done then 36 else 108
 	end
 	return h
 end
@@ -254,11 +254,13 @@ local function build_card_meta_items(
 			card.overdue_days
 		)
 		local tier = select(1, resolve_date_tier("due", card.due, today, card.is_done, card.overdue_days))
+		local extra_role = if tier == "error" then "board.card-meta-urgent-error" else nil
 		push({
 			icon = "clock",
 			tone = tier,
 			label = strip_leading_emoji(label, const.DUE_EMOJI),
 			span_style = span_style,
+			extra_role = extra_role,
 		}, "截止：" .. label)
 	end
 
@@ -275,7 +277,7 @@ local function build_card_meta_items(
 			icon = "timer",
 			tone = tier,
 			label = strip_leading_emoji(label, const.SCHEDULED_EMOJI),
-			span_style = span_style,
+			span_style = if tier == "warning" then "warning" else span_style,
 		}, "计划：" .. label)
 	end
 
@@ -414,7 +416,7 @@ function board_cards.build_session_row_button(
 		then "bell"
 		elseif rt_state == "working" then "activity"
 		elseif rt_state == "idle" then "check"
-		else "message"
+		else "terminal"
 	local btn_props: { [string]: any } = {
 		key = if opts ~= nil and opts.key ~= nil then opts.key else ("agent-jump-" .. tostring(idx)),
 		icon = btn_icon,
@@ -516,6 +518,7 @@ local function build_card_lane_strip(ui: any, card: board_model.CardProjection):
 		key = "card-lane-Done",
 		icon = "check",
 		size = "sm",
+		role = "board.card-done-btn",
 		on = card.is_done,
 		title = if card.is_done
 			then "当前已完成（点击左侧活跃泳道可重开）"
@@ -602,7 +605,6 @@ local function build_date_button_group(
 		ui.button("自定义", {
 			key = key_prefix .. kind .. "-custom",
 			size = "sm",
-			variant = "quiet",
 			on = custom_on,
 			title = "自定义" .. kind_name .. " (YYYY-MM-DD)",
 			actions = { click = "open-custom-date=" .. kind .. ":" .. card.id_key },
@@ -652,31 +654,48 @@ function board_cards.build_card_row(
 	local is_sel = (selected_id == card.id_key)
 	local title_spans: { any } = {}
 	if card.is_done then
-		table.insert(title_spans, ui.span(const.DONE_EMOJI .. " ", "muted"))
-		table.insert(title_spans, ui.span(card.id .. " ", "mono muted"))
-		table.insert(title_spans, ui.span(card.clean_title, "muted"))
+		table.insert(title_spans, ui.span(card.id, "mono muted"))
+		table.insert(title_spans, ui.span(" " .. card.clean_title, "muted"))
 	else
-		table.insert(title_spans, ui.span(card.id .. " ", if is_sel then "mono strong accent" else "mono muted"))
-		table.insert(title_spans, ui.span(card.clean_title, if is_sel then "strong" else nil))
+		table.insert(title_spans, ui.span(card.id, if is_sel then "mono strong accent" else "mono muted"))
+		table.insert(title_spans, ui.span(" " .. card.clean_title, if is_sel then "strong" else nil))
 	end
 
+	local title_row_children: { any } = {}
+	if card.is_done then
+		table.insert(
+			title_row_children,
+			ui.node("icon", {
+				key = "card-done-icon",
+				name = "check",
+				tone = "success",
+				role = "board.card-done-icon",
+			})
+		)
+	end
+	table.insert(
+		title_row_children,
+		board_cards.with_props(ui.text(title_spans), {
+			key = "card-title-text",
+			role = if card.is_done then "board.card-title-text board.card-done-title" else "board.card-title-text",
+			title = card.clean_title,
+		})
+	)
+	table.insert(
+		title_row_children,
+		ui.button("", {
+			key = "card-edit-task",
+			icon = "edit",
+			size = "sm",
+			variant = "quiet",
+			role = "board.card-edit-btn",
+			title = "编辑任务",
+			actions = { click = "edit-task=" .. card.id_key },
+		})
+	)
+
 	local title_row = board_cards.with_props(
-		ui.row({
-			board_cards.with_props(ui.text(title_spans), {
-				key = "card-title-text",
-				role = if card.is_done then "board.card-title-text board.card-done-title" else "board.card-title-text",
-				title = card.clean_title,
-			}),
-			ui.button("", {
-				key = "card-edit-task",
-				icon = "edit",
-				size = "sm",
-				variant = "quiet",
-				role = "board.card-edit-btn",
-				title = "编辑任务",
-				actions = { click = "edit-task=" .. card.id_key },
-			}),
-		}),
+		ui.row(title_row_children),
 		{ key = "card-title-row", role = "board.card-title-row" }
 	)
 	local lines: { any } = { title_row }
