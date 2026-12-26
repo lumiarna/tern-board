@@ -11,6 +11,12 @@
 
 > 第一次上手推荐直接看 **[新手使用指南](./docs/getting-started.md)**，5 分钟跑通最小看板并了解配置范式与排查方法。
 
+## 主看板预览
+
+<p align="center">
+  <img src="./assets/readme/board-overview.png" width="100%" alt="tern-board 主看板优先级视图：卡片展示硬截止、日期、标签、周期规则以及 omp 会话与 Worktree 分支关联；选中卡片展示泳道切换、「新建会话」「新建 Worktree」操作与 ✓ Done 收口入口">
+</p>
+
 ## 工作方式：一条 Markdown 任务的闭环
 
 <p align="center">
