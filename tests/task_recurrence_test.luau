@@ -1,5 +1,5 @@
 --!strict
--- 综合回归测试：`🏁`（On Completion）、`🔁`（受控 `when done` 周期续建）、`⚡ [HH:MM]` 触发时刻门控、
+-- 综合回归测试：`🏁`（On Completion）、`🔁`（受控周期续建，含固定锚点与 `when done`）、`⚡ [HH:MM]` 触发时刻门控、
 -- 单向 `Done` 门禁、卡片/编辑层同构泳道行与 Frontmatter `cron` 彻底移除验证。
 
 local cmd_auto_start = require("../lib/app/cmd_auto_start")
@@ -256,12 +256,12 @@ test("task_sanitize writes/updates/clears 🏁, 🔁, ⚡ [HH:MM], and 🛫 whil
 	assert_true(line3:find("🏁", 1, true) == nil, "stripped 🏁")
 
 	-- 未触碰非受控 🔁 与未知 🏁 时原样保留
-	local raw_custom = "兼容任务 🔁 every 2 weeks 🏁 archive 🛫 2026-12-20 🆔 A9"
+	local raw_custom = "兼容任务 🔁 every month 🏁 archive 🛫 2026-12-20 🆔 A9"
 	local untouched = task_sanitize.sanitize_task_line(raw_custom, {
 		priority = "2",
 		start_date = "2026-12-27",
 	})
-	assert_true(untouched:find("🔁 every 2 weeks", 1, true) ~= nil, "untouched custom 🔁 preserved")
+	assert_true(untouched:find("🔁 every month", 1, true) ~= nil, "untouched custom 🔁 preserved")
 	assert_true(untouched:find("🏁 archive", 1, true) ~= nil, "untouched unknown 🏁 preserved")
 	assert_true(untouched:find("🛫 2026-12-27", 1, true) ~= nil, "🛫 updated in place")
 end)
@@ -270,38 +270,71 @@ end)
 -- 2. `task_recurrence` 规则解析、日历推进、多日期偏移平移与克隆边界
 -- ============================================================================
 
-test("task_recurrence parses controlled when-done whitelist and rejects non-whitelist rules", function()
+test("task_recurrence parses controlled rules (fixed anchor + when done + intervals) and rejects unsupported rules", function()
 	local r_day = task_recurrence.parse_rule("  EVERY   day  When Done ")
-	assert_true(r_day ~= nil and r_day.kind == "daily", "daily rule parsed")
-	equal(r_day and r_day.canonical, "every day when done", "canonical daily")
+	assert_true(r_day ~= nil and r_day.kind == "daily" and r_day.interval == 1 and r_day.based_on_completion == true, "daily when done parsed")
+	equal(r_day and r_day.canonical, "every day when done", "canonical daily when done")
 	equal(r_day and r_day.label_zh, "每天", "daily zh label")
 
+	local r_day_fixed = task_recurrence.parse_rule("every day")
+	assert_true(r_day_fixed ~= nil and r_day_fixed.kind == "daily" and r_day_fixed.based_on_completion == false, "fixed daily parsed")
+	equal(r_day_fixed and r_day_fixed.canonical, "every day", "canonical fixed daily")
+
+	local r_3days = task_recurrence.parse_rule("every 3 days")
+	assert_true(r_3days ~= nil and r_3days.kind == "daily" and r_3days.interval == 3 and r_3days.based_on_completion == false, "every 3 days parsed")
+	equal(r_3days and r_3days.canonical, "every 3 days", "canonical every 3 days")
+	equal(r_3days and r_3days.label_zh, "每3天", "every 3 days zh label")
+
 	local r_thu = task_recurrence.parse_rule("every thursday when done")
-	assert_true(r_thu ~= nil and r_thu.kind == "weekday" and r_thu.target_dow == 4, "Thursday rule parsed")
+	assert_true(r_thu ~= nil and r_thu.kind == "weekday" and r_thu.interval == 1 and r_thu.target_dow == 4, "Thursday rule parsed")
 	equal(r_thu and r_thu.canonical, "every Thursday when done", "canonical Thursday")
 	equal(r_thu and r_thu.label_zh, "每周四", "Thursday zh label")
 
-	local r_sun = task_recurrence.parse_rule("every Sunday when done")
-	assert_true(r_sun ~= nil and r_sun.target_dow == 0, "Sunday dow == 0")
+	local r_sun = task_recurrence.parse_rule("every Sunday")
+	assert_true(r_sun ~= nil and r_sun.target_dow == 0 and r_sun.based_on_completion == false, "Sunday fixed dow == 0")
 
 	local r_wd = task_recurrence.parse_rule("  Every  Weekday  when DONE ")
-	assert_true(r_wd ~= nil and r_wd.kind == "workday", "workday rule parsed")
+	assert_true(r_wd ~= nil and r_wd.kind == "workday" and r_wd.based_on_completion == true, "workday rule parsed")
 	equal(r_wd and r_wd.canonical, "every weekday when done", "canonical weekday")
 	equal(r_wd and r_wd.label_zh, "工作日", "workday zh label")
 
-	-- 严禁静默接受漏写 when done 或非白名单规则
-	equal(task_recurrence.parse_rule("every day"), nil, "missing when done rejected")
-	equal(task_recurrence.parse_rule("every weekday"), nil, "workday missing when done rejected")
-	equal(task_recurrence.parse_rule("every Thursday"), nil, "weekday missing when done rejected")
-	equal(task_recurrence.parse_rule("every 2 weeks when done"), nil, "every 2 weeks rejected")
+	local r_2w = task_recurrence.parse_rule("every 2 weeks when done")
+	assert_true(r_2w ~= nil and r_2w.kind == "weekly" and r_2w.interval == 2 and r_2w.based_on_completion == true, "every 2 weeks parsed")
+	equal(r_2w and r_2w.canonical, "every 2 weeks when done", "canonical every 2 weeks")
+	equal(r_2w and r_2w.label_zh, "每2周", "every 2 weeks zh label")
+
+	local r_2w_fri = task_recurrence.parse_rule("  Every  2  Weeks  on  friday ")
+	assert_true(r_2w_fri ~= nil and r_2w_fri.kind == "weekday" and r_2w_fri.interval == 2 and r_2w_fri.target_dow == 5 and r_2w_fri.based_on_completion == false, "every 2 weeks on Friday parsed")
+	equal(r_2w_fri and r_2w_fri.canonical, "every 2 weeks on Friday", "canonical every 2 weeks on Friday")
+	equal(r_2w_fri and r_2w_fri.label_zh, "每2周五", "every 2 weeks on Friday zh label")
+
+	-- interval == 1 归一化为简写（含 Obsidian rrule.toText() 生成的 `every week on <Weekday>`）
+	equal(task_recurrence.canonicalize_rule("every 1 day"), "every day", "1 day normalizes to every day")
+	equal(task_recurrence.canonicalize_rule("every 1 week"), "every week", "1 week normalizes to every week")
+	equal(task_recurrence.canonicalize_rule("every week on Friday"), "every Friday", "every week on Friday normalizes to every Friday")
+	equal(task_recurrence.canonicalize_rule("every week on Friday when done"), "every Friday when done", "every week on Friday when done normalizes")
+	equal(task_recurrence.canonicalize_rule("every 1 week on Friday when done"), "every Friday when done", "1 week on Friday normalizes to every Friday")
+
+	-- build_rule 往返校验
+	equal(task_recurrence.build_rule("weekday", 2, 5, false), "every 2 weeks on Friday", "build_rule biweekly Friday")
+	equal(task_recurrence.build_rule("weekday", 2, 5, true), "every 2 weeks on Friday when done", "build_rule biweekly Friday when done")
+
+	-- 非受控或非法规则一律拒绝
+	equal(task_recurrence.parse_rule("every month"), nil, "monthly unsupported")
+	equal(task_recurrence.parse_rule("every 0 days"), nil, "zero interval rejected")
+	equal(task_recurrence.parse_rule("every 100 weeks"), nil, "interval > MAX_INTERVAL rejected")
 	equal(task_recurrence.parse_rule("every Mon when done"), nil, "abbreviated weekday rejected")
+	equal(task_recurrence.parse_rule("every 2 weeks on Monday, Friday"), nil, "multi-weekday unsupported")
 end)
 
-test("task_recurrence computes exact next dates across same-day, early, overdue, year rollover, and leap day", function()
+test("task_recurrence computes exact next dates across intervals, biweekly Friday, leap day, and fixed vs when-done anchors", function()
 	local r_day = assert(task_recurrence.parse_rule("every day when done"))
 	equal(task_recurrence.compute_next_date(r_day, "2026-12-31"), "2027-01-01", "daily year rollover")
 	equal(task_recurrence.compute_next_date(r_day, "2028-02-28"), "2028-02-29", "daily leap year")
 	equal(task_recurrence.compute_next_date(r_day, "2028-02-29"), "2028-03-01", "daily after leap day")
+
+	local r_3d = assert(task_recurrence.parse_rule("every 3 days"))
+	equal(task_recurrence.compute_next_date(r_3d, "2026-12-30"), "2027-01-02", "every 3 days year rollover")
 
 	-- 2026-12-24 是周四，2026-12-25 是周五，2026-12-26 是周六，2026-12-27 是周日，2026-12-28 是周一
 	local r_wd = assert(task_recurrence.parse_rule("every weekday when done"))
@@ -315,6 +348,41 @@ test("task_recurrence computes exact next dates across same-day, early, overdue,
 	equal(task_recurrence.compute_next_date(r_fri, "2026-12-25"), "2027-01-01", "same weekday -> +7d")
 	equal(task_recurrence.compute_next_date(r_fri, "2026-12-27"), "2027-01-01", "overdue 2d -> strictly next Friday (+5d)")
 	equal(task_recurrence.compute_next_date(r_fri, "2026-12-24"), "2026-12-25", "early 1d -> tomorrow (+1d)")
+
+	local r_2w = assert(task_recurrence.parse_rule("every 2 weeks"))
+	equal(task_recurrence.compute_next_date(r_2w, "2026-12-18"), "2027-01-01", "every 2 weeks +14d")
+
+	-- 每两周的周五（对齐 rrule.js WKST=MO）
+	local r_2w_fri = assert(task_recurrence.parse_rule("every 2 weeks on Friday"))
+	equal(task_recurrence.compute_next_date(r_2w_fri, "2026-12-18"), "2027-01-01", "biweekly Fri on Fri -> +14d")
+	equal(task_recurrence.compute_next_date(r_2w_fri, "2026-12-25"), "2027-01-08", "biweekly Fri year rollover -> +14d")
+	equal(task_recurrence.compute_next_date(r_2w_fri, "2026-12-26"), "2027-01-08", "biweekly Fri from Sat -> +13d")
+	equal(task_recurrence.compute_next_date(r_2w_fri, "2026-12-27"), "2027-01-08", "biweekly Fri from Sun -> +12d")
+	equal(task_recurrence.compute_next_date(r_2w_fri, "2026-12-23"), "2026-12-25", "biweekly Fri from Wed -> this Fri (+2d)")
+	equal(task_recurrence.compute_next_date(r_2w_fri, "2028-02-25"), "2028-03-10", "biweekly Fri across leap day (+14d)")
+
+	-- 固定锚点 vs when done 对比：原计划周五 2026-12-18，拖到周一 2026-12-21 完成
+	local fixed_task = task_writeback.parse_source_tasks(
+		"- [/] 双周周报 🔁 every 2 weeks on Friday 🛫 2026-12-16 ⏳ 2026-12-17 📅 2026-12-18 🆔 BF1\n",
+		"/mock/Biweekly.md",
+		nil,
+		nil
+	)[1]
+	local plan_fixed = task_recurrence.plan_next_occurrence(fixed_task, "2026-12-21")
+	equal(plan_fixed.status, "ready", "fixed biweekly plan ready")
+	equal(plan_fixed.next_due, "2027-01-01", "fixed biweekly stays on 2027-01-01 despite late completion on Mon")
+	equal(plan_fixed.next_scheduled, "2026-12-31", "fixed biweekly shifts scheduled by +14d")
+	equal(plan_fixed.next_start_date, "2026-12-30", "fixed biweekly shifts start_date by +14d")
+
+	local wd_task = task_writeback.parse_source_tasks(
+		"- [/] 双周顺延 🔁 every 2 weeks on Friday when done 📅 2026-12-18 🆔 BF2\n",
+		"/mock/Biweekly.md",
+		nil,
+		nil
+	)[1]
+	local plan_wd = task_recurrence.plan_next_occurrence(wd_task, "2026-12-26")
+	equal(plan_wd.status, "ready", "when-done biweekly plan ready")
+	equal(plan_wd.next_due, "2027-01-08", "when-done biweekly advances from completion Sat 12-26 -> 2027-01-08")
 end)
 
 test("task_recurrence shifts multi-date tasks by 📅 > ⏳ > 🛫 anchor and strips SM01 body metadata", function()
@@ -429,7 +497,7 @@ end)
 test("source_sync.complete_card warns and skips recurrence on unsupported rule / missing anchor, blocks duplicate IDs", function()
 	local note = "/mock/proj/notes/Edge.md"
 	local initial = table.concat({
-		"- [/] 漏写 when done 🔁 every day ⏳ 2026-12-25 🆔 E1",
+		"- [/] 非受控按月规则 🔁 every month ⏳ 2026-12-25 🆔 E1",
 		"- [/] 无任何日期 🔁 every day when done 🆔 E2",
 		"- [/] 未知完成动作 🏁 delete-later ➕ 2026-12-20 🆔 E3",
 		"    保留此正文",
@@ -444,7 +512,7 @@ test("source_sync.complete_card warns and skips recurrence on unsupported rule /
 	local r_unsup = source_sync.complete_card(env.proj, "e1", nil, nil, env.cb)
 	assert_true(r_unsup.ok and r_unsup.next_card == nil, "unsupported rule completes without spawning")
 	assert_true(type(r_unsup.recurrence_warning) == "string" and #r_unsup.recurrence_warning > 0, "warning returned for unsupported rule")
-	assert_true(env.files[note]:find("🔁 every day ⏳ 2026-12-25", 1, true) ~= nil, "unsupported rule text preserved verbatim")
+	assert_true(env.files[note]:find("🔁 every month ⏳ 2026-12-25", 1, true) ~= nil, "unsupported rule text preserved verbatim")
 	equal(env.get_next_id(), id_before, "unsupported rule does not consume next-id")
 
 	local r_nodate = source_sync.complete_card(env.proj, "e2", nil, nil, env.cb)
@@ -528,7 +596,7 @@ test("cmd_worktree_merge defers 🏁 delete / 🔁 until wt merge succeeds and e
 		"- [?] 合并周期任务 🔁 every day when done ⏳ 2026-12-25 🏁 delete 🆔 M1",
 		"    说明正文",
 		"    💬 55555555-5555-5555-5555-555555555555 🌿 feat/m1 分支会话",
-		"- [/] 警告任务 🔁 every day ⏳ 2026-12-25 🆔 M2",
+		"- [/] 警告任务 🔁 every month ⏳ 2026-12-25 🆔 M2",
 	}, "\n") .. "\n"
 	local env = make_mem_proj(note, initial, "2026-12-25")
 
@@ -723,7 +791,8 @@ test("board_cards and board_view render metadata badges, isomorphic lane rows, a
 	local md = table.concat({
 		"- [/] 周期任务 ⚡ 08:40 🔁 every Thursday when done ⏳ 2026-12-24 🏁 delete 🆔 A1",
 		"- [x] 已完成任务 ✅ 2026-12-20 🆔 A2",
-		"- [ ] 非受控周期 🔁 every 2 weeks 🏁 archive 🆔 A3",
+		"- [ ] 非受控周期 🔁 every month 🏁 archive 🆔 A3",
+		"- [ ] 双周周五 🔁 every 2 weeks on Friday 🆔 A4",
 	}, "\n") .. "\n"
 	local tasks = task_writeback.parse_source_tasks(md, "/tmp/ui.md", nil, nil)
 	local src_map: { [string]: task_writeback.SourceTask } = {}
@@ -761,8 +830,13 @@ test("board_cards and board_view render metadata badges, isomorphic lane rows, a
 	-- 非受控 🔁 弱化展示原文，未知 🏁 不显示删除提示
 	local card_a3_u = assert(find_node(view_unsel.main, "card-a3"))
 	local meta_a3 = tree_text(assert(find_node(card_a3_u, "card-meta-text")))
-	assert_true(meta_a3:find("every 2 weeks", 1, true) ~= nil, "unsupported recurrence displays raw text")
+	assert_true(meta_a3:find("every month", 1, true) ~= nil, "unsupported recurrence displays raw text")
 	assert_true(meta_a3:find("完成后删除", 1, true) == nil, "unknown 🏁 does not display 完成后删除")
+
+	-- 每两周的周五展示中文短标签「每2周五」
+	local card_a4_u = assert(find_node(view_unsel.main, "card-a4"))
+	local meta_a4 = tree_text(assert(find_node(card_a4_u, "card-meta-text")))
+	assert_true(meta_a4:find("每2周五", 1, true) ~= nil, "card meta shows 每2周五")
 
 	-- 6b. 选中未完成卡 A1：card-agent 无「完成任务」，card-lane 在 card-dates 上方
 	local view_sel_open = board_view.build(ui, proj, layout, {
@@ -859,10 +933,18 @@ test("board_cards and board_view render metadata badges, isomorphic lane rows, a
 	equal(find_node(ed_layer, "editor-complete-task"), nil, "redundant workflow complete-task button removed")
 	local ed_lane_done = assert(find_node(ed_layer, "editor-lane-Done"))
 	equal(ed_lane_done.p.actions.click, "editor-complete-task", "editor-lane-Done triggers editor-complete-task")
-	local rec_sel = assert(find_node(ed_layer, "editor-recurrence-select"))
-	equal(rec_sel.k, "select", "recurrence uses native select node")
-	equal(rec_sel.p.value, "every Thursday when done", "select value reflects canonical rule")
-	equal(#rec_sel.p.options, 10, "select has 10 options (无 + 每天 + 工作日 + 每周一..周日)")
+	local rec_mode_wk = assert(find_node(ed_layer, "editor-recurrence-mode-weekly"))
+	equal(rec_mode_wk.p.on, true, "weekly mode highlighted for every Thursday when done")
+	local rec_interval = assert(find_node(ed_layer, "editor-recurrence-interval-val"))
+	equal(tree_text(rec_interval), "1", "interval displays 1")
+	local rec_wd_sel = assert(find_node(ed_layer, "editor-recurrence-weekday-select"))
+	equal(rec_wd_sel.k, "select", "weekday uses native select node")
+	equal(rec_wd_sel.p.value, "Thursday", "weekday select reflects Thursday")
+	equal(#rec_wd_sel.p.options, 8, "weekday select has 8 options (不限星期 + 周一..周日)")
+	local rec_when_done = assert(find_node(ed_layer, "editor-recurrence-when-done"))
+	equal(rec_when_done.p.on, true, "when done toggle highlighted")
+	local rec_preview = assert(find_node(ed_layer, "editor-recurrence-preview"))
+	assert_true(tree_text(rec_preview):find("every Thursday when done", 1, true) ~= nil, "preview shows canonical rule")
 	local oc_del = assert(find_node(ed_layer, "editor-on-completion-delete"))
 	equal(oc_del.p.on, true, "delete button highlighted")
 	local time_inp = assert(find_node(ed_layer, "editor-auto-start-time-input"))
@@ -1000,13 +1082,21 @@ test("board_host enforces one-way Done gate, card Reopen, editor dirty-flush bef
 		def.event(st, { ev = "action", act = "editor-set-lane", value = "Done" }, cx)
 		equal(env.proj.src_map["a1"].lane, "Doing", "editor-set-lane=Done blocked")
 
-		-- 🔁 select 选中「每天」
-		def.event(st, { ev = "toggle", key = "editor-recurrence-select", open = true }, cx)
+		-- 🔁 组合控件：按周 -> +1（每2周）-> 周五 -> 切换按完成日 -> 清空
 		local ed = st.active_modal :: board_host_sync.TaskEditorModalState
-		equal(ed.recurrence_open, true, "select toggle opens dropdown")
-		def.event(st, { ev = "change", key = "editor-recurrence-select", value = "every day when done" }, cx)
-		equal(ed.recurrence_open, false, "select change closes dropdown")
-		equal(env.proj.src_map["a1"].recurrence, "every day when done", "🔁 written to source note")
+		def.event(st, { ev = "action", act = "editor-set-recurrence-mode", value = "weekly" }, cx)
+		equal(env.proj.src_map["a1"].recurrence, "every week", "weekly mode writes every week")
+		def.event(st, { ev = "action", act = "editor-recurrence-interval", value = "+1" }, cx)
+		equal(env.proj.src_map["a1"].recurrence, "every 2 weeks", "interval +1 writes every 2 weeks")
+		def.event(st, { ev = "toggle", key = "editor-recurrence-weekday-select", open = true }, cx)
+		equal(ed.recurrence_open, true, "weekday select toggle opens dropdown")
+		def.event(st, { ev = "change", key = "editor-recurrence-weekday-select", value = "Friday" }, cx)
+		equal(ed.recurrence_open, false, "weekday select change closes dropdown")
+		equal(env.proj.src_map["a1"].recurrence, "every 2 weeks on Friday", "🔁 biweekly Friday written to source note")
+		def.event(st, { ev = "action", act = "editor-toggle-recurrence-when-done", value = "" }, cx)
+		equal(env.proj.src_map["a1"].recurrence, "every 2 weeks on Friday when done", "toggle when done appends suffix")
+		def.event(st, { ev = "action", act = "editor-set-recurrence-mode", value = "none" }, cx)
+		equal(env.proj.src_map["a1"].recurrence, nil, "none mode clears 🔁")
 
 		-- 🛫 开始日期选择与清空
 		def.event(st, { ev = "toggle", key = "editor-start-date", open = true }, cx)

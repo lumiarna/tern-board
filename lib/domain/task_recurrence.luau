@@ -1,6 +1,6 @@
 --!strict
--- Layer 2 (COLA domain): `🔁`（Obsidian Tasks 受控 `when done` 周期子集）规则解析、
--- 纯 Luau 格里高利历推进、多日期相对偏移平移与下期任务克隆构造。
+-- Layer 2 (COLA domain): `🔁`（Obsidian Tasks 受控周期子集，支持固定锚点与 `when done`）
+-- 规则解析、纯 Luau 格里高利历推进、多日期相对偏移平移与下期任务克隆构造。
 -- 严禁依赖 `tern.*`、`os.date` 或 `os.time`，确保在 Tern 与 Lune 下 100% 确定性运行。
 
 local task_body = require("./task_body")
@@ -10,19 +10,20 @@ local text = require("./text")
 
 local task_recurrence = {}
 
-export type RecurrenceKind = "daily" | "workday" | "weekday"
+export type RecurrenceKind = "daily" | "workday" | "weekly" | "weekday"
 
 export type ParsedRecurrenceRule = {
 	kind: RecurrenceKind,
-	target_dow: number?, -- 0 = Sunday .. 6 = Saturday
+	interval: number, -- 正整数步长（>= 1）；workday 恒为 1
+	target_dow: number?, -- 0 = Sunday .. 6 = Saturday（仅 weekday 有效）
+	based_on_completion: boolean, -- true = 带 `when done`（按完成日推进）；false = 按原参考日期固定节奏推进
 	canonical: string,
 	label_zh: string,
 }
 
-export type RecurrencePresetOption = {
+export type RecurrenceWeekdayOption = {
 	value: string,
 	label: string,
-	detail: string?,
 }
 
 export type RecurrencePlanStatus = "ready" | "none" | "unsupported_rule" | "missing_anchor_date" | "invalid_date"
@@ -40,36 +41,38 @@ type WeekdaySpec = {
 	lower: string,
 	canonical_name: string,
 	dow: number,
-	label_zh: string,
+	short_zh: string,
 }
 
 local WEEKDAY_SPECS: { WeekdaySpec } = {
-	{ lower = "monday", canonical_name = "Monday", dow = 1, label_zh = "每周一" },
-	{ lower = "tuesday", canonical_name = "Tuesday", dow = 2, label_zh = "每周二" },
-	{ lower = "wednesday", canonical_name = "Wednesday", dow = 3, label_zh = "每周三" },
-	{ lower = "thursday", canonical_name = "Thursday", dow = 4, label_zh = "每周四" },
-	{ lower = "friday", canonical_name = "Friday", dow = 5, label_zh = "每周五" },
-	{ lower = "saturday", canonical_name = "Saturday", dow = 6, label_zh = "每周六" },
-	{ lower = "sunday", canonical_name = "Sunday", dow = 0, label_zh = "每周日" },
+	{ lower = "monday", canonical_name = "Monday", dow = 1, short_zh = "周一" },
+	{ lower = "tuesday", canonical_name = "Tuesday", dow = 2, short_zh = "周二" },
+	{ lower = "wednesday", canonical_name = "Wednesday", dow = 3, short_zh = "周三" },
+	{ lower = "thursday", canonical_name = "Thursday", dow = 4, short_zh = "周四" },
+	{ lower = "friday", canonical_name = "Friday", dow = 5, short_zh = "周五" },
+	{ lower = "saturday", canonical_name = "Saturday", dow = 6, short_zh = "周六" },
+	{ lower = "sunday", canonical_name = "Sunday", dow = 0, short_zh = "周日" },
 }
 
 local WEEKDAY_BY_LOWER: { [string]: WeekdaySpec } = {}
+local WEEKDAY_BY_DOW: { [number]: WeekdaySpec } = {}
 for _, spec in ipairs(WEEKDAY_SPECS) do
 	WEEKDAY_BY_LOWER[spec.lower] = spec
+	WEEKDAY_BY_DOW[spec.dow] = spec
 end
 
-task_recurrence.PRESET_OPTIONS = {
-	{ value = "", label = "无" },
-	{ value = "every day when done", label = "每天", detail = "when done" },
-	{ value = "every weekday when done", label = "工作日", detail = "when done" },
-	{ value = "every Monday when done", label = "每周一", detail = "when done" },
-	{ value = "every Tuesday when done", label = "每周二", detail = "when done" },
-	{ value = "every Wednesday when done", label = "每周三", detail = "when done" },
-	{ value = "every Thursday when done", label = "每周四", detail = "when done" },
-	{ value = "every Friday when done", label = "每周五", detail = "when done" },
-	{ value = "every Saturday when done", label = "每周六", detail = "when done" },
-	{ value = "every Sunday when done", label = "每周日", detail = "when done" },
-} :: { RecurrencePresetOption }
+task_recurrence.MAX_INTERVAL = 99
+
+task_recurrence.WEEKDAY_OPTIONS = {
+	{ value = "", label = "不限星期" },
+	{ value = "Monday", label = "周一" },
+	{ value = "Tuesday", label = "周二" },
+	{ value = "Wednesday", label = "周三" },
+	{ value = "Thursday", label = "周四" },
+	{ value = "Friday", label = "周五" },
+	{ value = "Saturday", label = "周六" },
+	{ value = "Sunday", label = "周日" },
+} :: { RecurrenceWeekdayOption }
 
 -- ============================================================================
 -- 纯 Luau 格里高利历换算（Howard Hinnant 算法，零 `os.date`/`os.time` 依赖）
@@ -120,8 +123,73 @@ local function format_days_iso(days: number): string
 end
 
 -- ============================================================================
--- 受控 `when done` 周期规则解析与展示文案
+-- 受控周期规则解析、构造与展示文案
 -- ============================================================================
+
+local function make_parsed_rule(
+	kind: RecurrenceKind,
+	interval: number,
+	spec: WeekdaySpec?,
+	based_on_completion: boolean
+): ParsedRecurrenceRule
+	local suffix = if based_on_completion then " when done" else ""
+	if kind == "daily" then
+		local base = if interval == 1 then "every day" else ("every " .. tostring(interval) .. " days")
+		local label = if interval == 1 then "每天" else ("每" .. tostring(interval) .. "天")
+		return {
+			kind = "daily",
+			interval = interval,
+			target_dow = nil,
+			based_on_completion = based_on_completion,
+			canonical = base .. suffix,
+			label_zh = label,
+		}
+	elseif kind == "workday" then
+		return {
+			kind = "workday",
+			interval = 1,
+			target_dow = nil,
+			based_on_completion = based_on_completion,
+			canonical = "every weekday" .. suffix,
+			label_zh = "工作日",
+		}
+	elseif kind == "weekly" then
+		local base = if interval == 1 then "every week" else ("every " .. tostring(interval) .. " weeks")
+		local label = if interval == 1 then "每周" else ("每" .. tostring(interval) .. "周")
+		return {
+			kind = "weekly",
+			interval = interval,
+			target_dow = nil,
+			based_on_completion = based_on_completion,
+			canonical = base .. suffix,
+			label_zh = label,
+		}
+	else
+		local wd_spec = spec :: WeekdaySpec
+		local base = if interval == 1
+			then ("every " .. wd_spec.canonical_name)
+			else ("every " .. tostring(interval) .. " weeks on " .. wd_spec.canonical_name)
+		local label = if interval == 1
+			then ("每" .. wd_spec.short_zh)
+			else ("每" .. tostring(interval) .. wd_spec.short_zh)
+		return {
+			kind = "weekday",
+			interval = interval,
+			target_dow = wd_spec.dow,
+			based_on_completion = based_on_completion,
+			canonical = base .. suffix,
+			label_zh = label,
+		}
+	end
+end
+
+local function parse_positive_interval(raw_num: string): number?
+	local n = tonumber(raw_num)
+	if n == nil or n < 1 or n ~= math.floor(n) or n > task_recurrence.MAX_INTERVAL then
+		return nil
+	end
+	return n
+end
 
 function task_recurrence.parse_rule(raw: string?): ParsedRecurrenceRule?
 	if type(raw) ~= "string" then
@@ -131,35 +199,114 @@ function task_recurrence.parse_rule(raw: string?): ParsedRecurrenceRule?
 	if normalized == "" then
 		return nil
 	end
-	if normalized == "every day when done" then
-		return {
-			kind = "daily",
-			target_dow = nil,
-			canonical = "every day when done",
-			label_zh = "每天",
-		}
+
+	local based_on_completion = false
+	local body = normalized
+	local stripped = normalized:match("^(.-) when done$")
+	if stripped ~= nil then
+		based_on_completion = true
+		body = stripped
 	end
-	if normalized == "every weekday when done" then
-		return {
-			kind = "workday",
-			target_dow = nil,
-			canonical = "every weekday when done",
-			label_zh = "工作日",
-		}
+
+	if body == "every day" then
+		return make_parsed_rule("daily", 1, nil, based_on_completion)
 	end
-	local wd = normalized:match("^every ([a-z]+) when done$")
+	if body == "every weekday" then
+		return make_parsed_rule("workday", 1, nil, based_on_completion)
+	end
+	if body == "every week" then
+		return make_parsed_rule("weekly", 1, nil, based_on_completion)
+	end
+
+	local day_n_str = body:match("^every (%d+) days?$")
+	if day_n_str ~= nil then
+		local n = parse_positive_interval(day_n_str)
+		if n ~= nil then
+			return make_parsed_rule("daily", n, nil, based_on_completion)
+		end
+		return nil
+	end
+
+	local week_n_str = body:match("^every (%d+) weeks?$")
+	if week_n_str ~= nil then
+		local n = parse_positive_interval(week_n_str)
+		if n ~= nil then
+			return make_parsed_rule("weekly", n, nil, based_on_completion)
+		end
+		return nil
+	end
+
+	local wn_str, wd_on = body:match("^every (%d+) weeks? on ([a-z]+)$")
+	if wn_str ~= nil and wd_on ~= nil then
+		local n = parse_positive_interval(wn_str)
+		local spec = WEEKDAY_BY_LOWER[wd_on]
+		if n ~= nil and spec ~= nil then
+			return make_parsed_rule("weekday", n, spec, based_on_completion)
+		end
+		return nil
+	end
+
+	local wd_week_on = body:match("^every week on ([a-z]+)$")
+	if wd_week_on ~= nil then
+		local spec = WEEKDAY_BY_LOWER[wd_week_on]
+		if spec ~= nil then
+			return make_parsed_rule("weekday", 1, spec, based_on_completion)
+		end
+		return nil
+	end
+
+	local wd = body:match("^every ([a-z]+)$")
 	if wd ~= nil then
 		local spec = WEEKDAY_BY_LOWER[wd]
 		if spec ~= nil then
-			return {
-				kind = "weekday",
-				target_dow = spec.dow,
-				canonical = "every " .. spec.canonical_name .. " when done",
-				label_zh = spec.label_zh,
-			}
+			return make_parsed_rule("weekday", 1, spec, based_on_completion)
 		end
 	end
+
 	return nil
+end
+
+function task_recurrence.build_rule(
+	kind: RecurrenceKind,
+	interval: number?,
+	target_dow: number?,
+	based_on_completion: boolean?
+): string?
+	local n = if type(interval) == "number" then math.floor(interval) else 1
+	if n < 1 or n > task_recurrence.MAX_INTERVAL then
+		return nil
+	end
+	local when_done = (based_on_completion == true)
+	if kind == "daily" then
+		return make_parsed_rule("daily", n, nil, when_done).canonical
+	elseif kind == "workday" then
+		return make_parsed_rule("workday", 1, nil, when_done).canonical
+	elseif kind == "weekly" then
+		return make_parsed_rule("weekly", n, nil, when_done).canonical
+	elseif kind == "weekday" then
+		local spec = if target_dow ~= nil then WEEKDAY_BY_DOW[target_dow] else nil
+		if spec == nil then
+			return nil
+		end
+		return make_parsed_rule("weekday", n, spec, when_done).canonical
+	end
+	return nil
+end
+
+function task_recurrence.weekday_name_from_dow(dow: number?): string?
+	if dow == nil then
+		return nil
+	end
+	local spec = WEEKDAY_BY_DOW[dow]
+	return if spec ~= nil then spec.canonical_name else nil
+end
+
+function task_recurrence.dow_from_weekday_name(name: string?): number?
+	if type(name) ~= "string" then
+		return nil
+	end
+	local spec = WEEKDAY_BY_LOWER[text.trim(name):lower()]
+	return if spec ~= nil then spec.dow else nil
 end
 
 function task_recurrence.canonicalize_rule(raw: string?): string?
@@ -187,31 +334,46 @@ end
 -- 日历推进、主参考日期选择（📅 > ⏳ > 🛫）与下期任务克隆
 -- ============================================================================
 
-function task_recurrence.compute_next_date(rule: ParsedRecurrenceRule, today_iso: string): string?
-	local today_days = parse_iso_days(today_iso)
-	if today_days == nil then
+function task_recurrence.compute_next_date(rule: ParsedRecurrenceRule, base_iso: string): string?
+	local base_days = parse_iso_days(base_iso)
+	if base_days == nil then
 		return nil
 	end
+	local interval = math.max(1, math.floor(rule.interval))
 	if rule.kind == "daily" then
-		return format_days_iso(today_days + 1)
+		return format_days_iso(base_days + interval)
 	end
 	if rule.kind == "workday" then
 		-- 周一至周四 -> +1d，周五 -> +3d（下周一），周六 -> +2d（下周一），周日 -> +1d（周一）
-		local today_dow = (today_days + 4) % 7
-		local delta = if today_dow == 5 then 3 elseif today_dow == 6 then 2 else 1
-		return format_days_iso(today_days + delta)
+		local base_dow = (base_days + 4) % 7
+		local delta = if base_dow == 5 then 3 elseif base_dow == 6 then 2 else 1
+		return format_days_iso(base_days + delta)
+	end
+	if rule.kind == "weekly" then
+		return format_days_iso(base_days + 7 * interval)
 	end
 	local target_dow = rule.target_dow
 	if target_dow == nil then
 		return nil
 	end
 	-- 1970-01-01 为周四（dow = 4），Luau `%` 为向下取整模，结果恒在 0..6。
-	local today_dow = (today_days + 4) % 7
-	local delta = (target_dow - today_dow) % 7
-	if delta == 0 then
-		delta = 7
+	local base_dow = (base_days + 4) % 7
+	if interval == 1 then
+		local delta = (target_dow - base_dow) % 7
+		if delta == 0 then
+			delta = 7
+		end
+		return format_days_iso(base_days + delta)
 	end
-	return format_days_iso(today_days + delta)
+	-- 对齐 Obsidian Tasks / rrule.js（WKST=MO 周一为一周起点）：
+	-- 若目标星期几尚在基准日所在周之后，落在本周目标日；否则跨 interval 周后的目标星期几。
+	local base_off = (base_dow + 6) % 7
+	local target_off = (target_dow + 6) % 7
+	local week_start = base_days - base_off
+	if target_off > base_off then
+		return format_days_iso(week_start + target_off)
+	end
+	return format_days_iso(week_start + 7 * interval + target_off)
 end
 
 -- 仅做纯计算校验与日期规划（不消耗全局 `next-id` 计数器）。
@@ -227,7 +389,7 @@ function task_recurrence.plan_next_occurrence(
 	if rule == nil then
 		return {
 			status = "unsupported_rule",
-			warning = "暂不支持的周期规则（仅支持 every day / every weekday / every <Monday..Sunday> when done）："
+			warning = "暂不支持的周期规则（支持 every [N] day(s) / every weekday / every [N] week(s) [on <Weekday>] [when done]）："
 				.. text.trim(task.recurrence),
 		}
 	end
@@ -245,7 +407,17 @@ function task_recurrence.plan_next_occurrence(
 		}
 	end
 
-	local next_anchor_iso = task_recurrence.compute_next_date(rule, today_iso)
+	if parse_iso_days(today_iso) == nil then
+		return {
+			status = "invalid_date",
+			rule = rule,
+			warning = "完成日期无效，无法计算下期周期日期",
+		}
+	end
+
+	-- 带 `when done` 以完成当天为基准推进；不带 `when done` 以原参考日期为基准固定节奏推进。
+	local base_iso = if rule.based_on_completion then today_iso else format_days_iso(anchor_days)
+	local next_anchor_iso = task_recurrence.compute_next_date(rule, base_iso)
 	local next_anchor_days = parse_iso_days(next_anchor_iso)
 	if next_anchor_iso == nil or next_anchor_days == nil then
 		return {

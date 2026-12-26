@@ -226,6 +226,14 @@ html.tabs-v body .tn-vt .nav-row:has(:is(.tn-dk-c, .tn-face)[data-st]) > .tn-tc 
 .sf-layer[data-surface="plugin.board.main"] [data-role="board.ed-done-btn"] { height: 26px; padding: 0 9px; font-size: 11.5px; }
 
 .sf-layer[data-surface="plugin.board.main"] [data-role="board.ed-time-input"] { width: 112px; flex: 0 0 auto; }
+.sf-layer[data-surface="plugin.board.main"] [data-role~="board.ed-recurrence-group"] { align-items: flex-start; }
+.sf-layer[data-surface="plugin.board.main"] [data-role~="board.ed-recurrence-group"] > [data-role="board.ed-label"] { padding-top: 5px; }
+.sf-layer[data-surface="plugin.board.main"] [data-role="board.ed-recurrence-stack"] { flex: 1 1 0; min-width: 0; gap: 5px; }
+.sf-layer[data-surface="plugin.board.main"] [data-role~="board.ed-rec-detail-row"] { gap: 4px; }
+.sf-layer[data-surface="plugin.board.main"] [data-role~="board.ed-rec-detail-row"] > .sf-button { min-width: 24px; padding: 0 6px; }
+.sf-layer[data-surface="plugin.board.main"] [data-role="board.ed-rec-num"] { min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.sf-layer[data-surface="plugin.board.main"] [data-role="board.ed-rec-weekday"] { width: 100px; flex: 0 0 auto; }
+.sf-layer[data-surface="plugin.board.main"] [data-role="board.ed-rec-preview"] { font-size: 11px; line-height: 1.3; }
 .sf-layer[data-surface="plugin.board.main"] [data-role="board.ed-notes-footer"] { justify-content: flex-end; }
 .sf-layer[data-surface="plugin.board.main"] [data-role="board.ed-session-list"] {
 	display: flex;

@@ -2103,41 +2103,143 @@ local function build_task_editor_overlay(
 		table.insert(session_nodes, with_props(ui.row(wf_btns), { key = "editor-workflow-row", role = "board.ed-wrap-row board.ed-workflow-row" }))
 	end
 
-	-- 5. 周期重复（`🔁`，原生 `select` 下拉，10 项受控白名单；非受控规则原样展示且不静默覆盖）
+	-- 5. 周期重复（`🔁`，组合控件：周期模式分段 + 间隔步进 + 星期下拉 + `when done` 开关；非受控规则原样提示不静默覆盖）
 	local rec_raw = if type(ed.recurrence) == "string" then text.trim(ed.recurrence) else ""
-	local rec_canonical = if rec_raw ~= "" then task_recurrence.canonicalize_rule(rec_raw) else nil
-	local rec_value = if rec_raw == "" then "" elseif rec_canonical ~= nil then rec_canonical else rec_raw
-	local rec_options: { any } = {}
-	for _, opt in ipairs(task_recurrence.PRESET_OPTIONS) do
-		local item: { [string]: any } = {
-			value = opt.value,
-			label = opt.label,
-		}
-		if opt.detail ~= nil then
-			item.detail = opt.detail
-		end
-		table.insert(rec_options, item)
-	end
-	local recurrence_nodes: { any } = {
-		ui.node("select", {
-			key = "editor-recurrence-select",
-			value = rec_value,
-			options = rec_options,
-			open = (ed.recurrence_open == true),
+	local rec_parsed = if rec_raw ~= "" then task_recurrence.parse_rule(rec_raw) else nil
+	local rec_mode: "none" | "daily" | "workday" | "weekly" | "unknown" = if rec_raw == ""
+		then "none"
+		elseif rec_parsed == nil then "unknown"
+		elseif rec_parsed.kind == "daily" then "daily"
+		elseif rec_parsed.kind == "workday" then "workday"
+		else "weekly"
+
+	local rec_mode_btns: { any } = {
+		ui.button("无", {
+			key = "editor-recurrence-mode-none",
 			size = "sm",
-			variant = "field",
-			placeholder = "无",
+			on = (rec_mode == "none"),
+			actions = { click = "editor-set-recurrence-mode=none" },
+		}),
+		ui.button("按天", {
+			key = "editor-recurrence-mode-daily",
+			size = "sm",
+			on = (rec_mode == "daily"),
+			actions = { click = "editor-set-recurrence-mode=daily" },
+		}),
+		ui.button("工作日", {
+			key = "editor-recurrence-mode-workday",
+			size = "sm",
+			on = (rec_mode == "workday"),
+			actions = { click = "editor-set-recurrence-mode=workday" },
+		}),
+		ui.button("按周", {
+			key = "editor-recurrence-mode-weekly",
+			size = "sm",
+			on = (rec_mode == "weekly"),
+			actions = { click = "editor-set-recurrence-mode=weekly" },
 		}),
 	}
-	if rec_raw ~= "" and rec_canonical == nil then
+
+	local rec_stack_items: { any } = {
+		ui.node("buttons", { key = "editor-recurrence-mode-group", variant = "joined", size = "sm" }, rec_mode_btns),
+	}
+
+	if rec_parsed ~= nil then
+		local detail_items: { any } = {}
+		if rec_parsed.kind == "daily" or rec_parsed.kind == "weekly" or rec_parsed.kind == "weekday" then
+			local unit_zh = if rec_parsed.kind == "daily" then "天" else "周"
+			table.insert(detail_items, with_props(ui.text({ ui.span("每", "muted") }), { key = "editor-recurrence-interval-prefix" }))
+			table.insert(
+				detail_items,
+				ui.button("-", {
+					key = "editor-recurrence-interval-dec",
+					size = "sm",
+					variant = "quiet",
+					disabled = (rec_parsed.interval <= 1),
+					title = "减少周期步长",
+					actions = { click = "editor-recurrence-interval=-1" },
+				})
+			)
+			table.insert(
+				detail_items,
+				with_props(
+					ui.text({ ui.span(tostring(rec_parsed.interval), "strong") }),
+					{ key = "editor-recurrence-interval-val", role = "board.ed-rec-num" }
+				)
+			)
+			table.insert(
+				detail_items,
+				ui.button("+", {
+					key = "editor-recurrence-interval-inc",
+					size = "sm",
+					variant = "quiet",
+					disabled = (rec_parsed.interval >= task_recurrence.MAX_INTERVAL),
+					title = "增加周期步长",
+					actions = { click = "editor-recurrence-interval=+1" },
+				})
+			)
+			table.insert(detail_items, with_props(ui.text({ ui.span(unit_zh, "muted") }), { key = "editor-recurrence-interval-unit" }))
+		end
+
+		if rec_parsed.kind == "weekly" or rec_parsed.kind == "weekday" then
+			local wd_value = task_recurrence.weekday_name_from_dow(rec_parsed.target_dow) or ""
+			local wd_options: { any } = {}
+			for _, opt in ipairs(task_recurrence.WEEKDAY_OPTIONS) do
+				table.insert(wd_options, { value = opt.value, label = opt.label })
+			end
+			table.insert(
+				detail_items,
+				ui.node("select", {
+					key = "editor-recurrence-weekday-select",
+					value = wd_value,
+					options = wd_options,
+					open = (ed.recurrence_open == true),
+					size = "sm",
+					variant = "field",
+					role = "board.ed-rec-weekday",
+					placeholder = "不限星期",
+				})
+			)
+		end
+
+		local wd_on = (rec_parsed.based_on_completion == true)
 		table.insert(
-			recurrence_nodes,
+			detail_items,
+			ui.button("按完成日", {
+				key = "editor-recurrence-when-done",
+				size = "sm",
+				on = wd_on,
+				title = if wd_on
+					then "已开启 when done：按完成日期顺延下期"
+					else "按原参考日期固定节奏推进（点击切换为 when done）",
+				actions = { click = "editor-toggle-recurrence-when-done" },
+			})
+		)
+
+		table.insert(
+			rec_stack_items,
+			with_props(ui.row(detail_items), { key = "editor-recurrence-detail-row", role = "board.ed-wrap-row board.ed-rec-detail-row" })
+		)
+		table.insert(
+			rec_stack_items,
 			with_props(
-				ui.text({ ui.span("⚠ 非受控规则，完成时将原样保留且不自动续建", "muted") }),
+				ui.text({ ui.span(const.RECURRENCE_EMOJI .. " " .. rec_parsed.canonical, "muted") }),
+				{ key = "editor-recurrence-preview", role = "board.ed-rec-preview" }
+			)
+		)
+	elseif rec_raw ~= "" then
+		table.insert(
+			rec_stack_items,
+			with_props(
+				ui.text({ ui.span("⚠ 非受控规则（" .. rec_raw .. "），完成时将原样保留且不自动续建", "muted") }),
 				{ key = "editor-recurrence-unsupported-hint" }
 			)
 		)
 	end
+
+	local recurrence_nodes: { any } = {
+		with_props(ui.col(rec_stack_items), { key = "editor-recurrence-stack", role = "board.ed-recurrence-stack" }),
+	}
 
 	-- 6. 完成动作（`🏁`，Obsidian Tasks 标准 `无` / `keep` / `delete`；未知值原样保留并提示）
 	local oc_raw = if type(ed.on_completion) == "string" then text.trim(ed.on_completion) else ""
@@ -2243,7 +2345,7 @@ local function build_task_editor_overlay(
 		build_editor_date_field(ui, "start", today, ed.start_date, ed.start_open == true, ed.start_month),
 		build_editor_date_field(ui, "sched", today, ed.scheduled, ed.scheduled_open == true, ed.scheduled_month),
 		build_editor_date_field(ui, "due", today, ed.due, ed.due_open == true, ed.due_month),
-		build_editor_field_group(ui, "editor-recurrence-field", "周期重复", recurrence_nodes, "board.ed-inline-group"),
+		build_editor_field_group(ui, "editor-recurrence-field", "周期重复", recurrence_nodes, "board.ed-inline-group board.ed-recurrence-group"),
 		build_editor_field_group(ui, "editor-on-completion-field", "完成动作", on_completion_nodes, "board.ed-inline-group"),
 		build_editor_field_group(ui, "editor-auto-start-field", "自动启动", auto_start_nodes, "board.ed-inline-group"),
 		build_editor_field_group(ui, "editor-tags-field", "标签", tag_nodes, "board.ed-section-start"),

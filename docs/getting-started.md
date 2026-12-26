@@ -135,7 +135,7 @@ Board: 打开看板
 插件会自动按顺序完成：
 1. 若任务绑定了 `🌿 <branch>`，串行调用 `wt merge` 合并并清理分支（若遇合并冲突则保留原泳道与现场，并自动新开 `omp` 会话协助排障）；
 2. 关闭已关联的存活 Agent Pane；
-3. 将源任务写为 `[x]` 并补上 `✅ YYYY-MM-DD`，若配置了 `🔁`（受控 `when done` 规则）与 `🏁 keep / delete`，在同一次写入中原子生成下期任务并按需清理本期。
+3. 将源任务写为 `[x]` 并补上 `✅ YYYY-MM-DD`，若配置了 `🔁`（受控周期规则）与 `🏁 keep / delete`，在同一次写入中原子生成下期任务并按需清理本期。
 
 > 已完成任务如需返工，勾选顶部 `已完成 (N)` 后点击卡片泳道行任意活跃泳道（`Backlog` / `Ready` / `Doing` / `Review`）即可重开并自动清除 `✅`。
 
@@ -145,7 +145,7 @@ Board: 打开看板
 
 - `⚡` 或 `⚡ 09:30`：到达计划/开始日期与时刻后，扫描完成自动拉起 `omp` 会话并提交任务提示词（精度随 `sync.scan_interval` 周期与手动同步触发）。
 - `🤖 <model>`：覆盖该任务启动 `omp` 时使用的模型（如 `🤖 slow` 或 `🤖 provider/model-id:high`），非法模型会直接报错拦截。
-- `🔁 every day when done` / `🔁 every weekday when done` / `🔁 every Monday when done`：完成收口时自动接力续建下一期。
+- `🔁 every day` / `🔁 every weekday` / `🔁 every 2 weeks on Friday`（均可选附加 `when done`）：完成收口时自动接力续建下一期。
 - `🏁 delete`：完成收口时自动删除本期任务块（搭配 `🔁` 时原地替换为下期）。
 
 ---

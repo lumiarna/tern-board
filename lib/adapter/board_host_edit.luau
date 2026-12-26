@@ -968,7 +968,7 @@ function M.handle_select_toggle(st: BlockState, leaf: string, ev: UiEvent): bool
 	if modal == nil then
 		return false
 	end
-	if leaf == "editor-recurrence-select" then
+	if leaf == "editor-recurrence-weekday-select" then
 		modal.recurrence_open = (ev.open == true)
 		if modal.recurrence_open then
 			modal.due_open = false
@@ -985,23 +985,30 @@ function M.handle_select_change(st: BlockState, leaf: string, ev: UiEvent, cx: B
 	if modal == nil then
 		return false
 	end
-	if leaf ~= "editor-recurrence-select" then
+	if leaf ~= "editor-recurrence-weekday-select" then
 		return false
 	end
 	modal.recurrence_open = false
 	local picked = if type(ev.value) == "string" then text.trim(ev.value) else ""
 	M.flush_dirty_text(st, cx)
+	local proj = st.projection or host_sync.compute_projection(st)
+	local card = proj.cards_by_key[modal.id_key]
+	local cur = if card ~= nil then task_recurrence.parse_rule(card.recurrence) else nil
+	local interval = if cur ~= nil and (cur.kind == "weekly" or cur.kind == "weekday") then cur.interval else 1
+	local when_done = if cur ~= nil then cur.based_on_completion else false
+	local next_rule: string? = nil
 	if picked == "" then
-		dispatch_editor_mutation(st, cx, modal.id_key, "recurrence", {
-			recurrence = false,
-		})
+		next_rule = task_recurrence.build_rule("weekly", interval, nil, when_done)
 	else
-		local canonical = task_recurrence.canonicalize_rule(picked)
-		if canonical ~= nil then
-			dispatch_editor_mutation(st, cx, modal.id_key, "recurrence", {
-				recurrence = canonical,
-			})
+		local dow = task_recurrence.dow_from_weekday_name(picked)
+		if dow ~= nil then
+			next_rule = task_recurrence.build_rule("weekday", interval, dow, when_done)
 		end
+	end
+	if next_rule ~= nil then
+		dispatch_editor_mutation(st, cx, modal.id_key, "recurrence", {
+			recurrence = next_rule,
+		})
 	end
 	return true
 end
@@ -1098,6 +1105,79 @@ function M.handle_action(st: BlockState, act: string, val: string, cx: BlockCx):
 			id = id_key,
 		})
 		host_sync.schedule_fast_refresh(st, cx)
+		return true
+	elseif act == "editor-set-recurrence-mode" then
+		modal.recurrence_open = false
+		M.flush_dirty_text(st, cx)
+		if val == "none" or val == "" then
+			dispatch_editor_mutation(st, cx, id_key, "recurrence", {
+				recurrence = false,
+			})
+			return true
+		end
+		local proj = st.projection or host_sync.compute_projection(st)
+		local card = proj.cards_by_key[id_key]
+		local cur = if card ~= nil then task_recurrence.parse_rule(card.recurrence) else nil
+		local when_done = if cur ~= nil then cur.based_on_completion else false
+		local next_rule: string? = nil
+		if val == "daily" then
+			if cur == nil or cur.kind ~= "daily" then
+				next_rule = task_recurrence.build_rule("daily", 1, nil, when_done)
+			end
+		elseif val == "workday" then
+			if cur == nil or cur.kind ~= "workday" then
+				next_rule = task_recurrence.build_rule("workday", 1, nil, when_done)
+			end
+		elseif val == "weekly" then
+			if cur == nil or (cur.kind ~= "weekly" and cur.kind ~= "weekday") then
+				next_rule = task_recurrence.build_rule("weekly", 1, nil, when_done)
+			end
+		end
+		if next_rule ~= nil then
+			dispatch_editor_mutation(st, cx, id_key, "recurrence", {
+				recurrence = next_rule,
+			})
+		end
+		return true
+	elseif act == "editor-recurrence-interval" then
+		modal.recurrence_open = false
+		M.flush_dirty_text(st, cx)
+		local delta = tonumber(val)
+		if delta == nil or delta == 0 then
+			return true
+		end
+		local proj = st.projection or host_sync.compute_projection(st)
+		local card = proj.cards_by_key[id_key]
+		local cur = if card ~= nil then task_recurrence.parse_rule(card.recurrence) else nil
+		if cur == nil or cur.kind == "workday" then
+			return true
+		end
+		local next_n = math.max(1, math.min(task_recurrence.MAX_INTERVAL, cur.interval + math.floor(delta)))
+		if next_n == cur.interval then
+			return true
+		end
+		local next_rule = task_recurrence.build_rule(cur.kind, next_n, cur.target_dow, cur.based_on_completion)
+		if next_rule ~= nil then
+			dispatch_editor_mutation(st, cx, id_key, "recurrence", {
+				recurrence = next_rule,
+			})
+		end
+		return true
+	elseif act == "editor-toggle-recurrence-when-done" then
+		modal.recurrence_open = false
+		M.flush_dirty_text(st, cx)
+		local proj = st.projection or host_sync.compute_projection(st)
+		local card = proj.cards_by_key[id_key]
+		local cur = if card ~= nil then task_recurrence.parse_rule(card.recurrence) else nil
+		if cur == nil then
+			return true
+		end
+		local next_rule = task_recurrence.build_rule(cur.kind, cur.interval, cur.target_dow, not cur.based_on_completion)
+		if next_rule ~= nil then
+			dispatch_editor_mutation(st, cx, id_key, "recurrence", {
+				recurrence = next_rule,
+			})
+		end
 		return true
 	elseif act == "editor-set-on-completion" then
 		M.flush_dirty_text(st, cx)
