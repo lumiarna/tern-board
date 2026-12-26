@@ -2,7 +2,7 @@
      width="1200" height="432" viewBox="0 0 1200 432"
      role="img" aria-labelledby="title desc">
   <title id="title">tern-mdboard — 纯 Markdown 任务直连 Tern 看板，串联 omp 会话与 Worktree 收口</title>
-  <desc id="desc">左侧为项目名与主链路四个复选框状态映射；右侧上方是 TASKS.md 中的真实任务与会话/分支元数据，经双向同步连接下方 Tern 看板选中卡片，卡片展示 A12 任务编号、截止日期标签、泳道切换行与 ✓ Done 收口按钮，底部标注三种实时 Agent 状态色。</desc>
+  <desc id="desc">左侧为项目名与五个泳道复选框状态映射；右侧上方是 TASKS.md 中的真实任务与会话/分支元数据，经双向同步连接下方 Tern 看板选中卡片，卡片展示 A12 任务编号、截止日期标签、泳道切换行与 ✓ Done 收口按钮，底部标注三种实时 Agent 状态色。</desc>
 
   <defs>
     <clipPath id="selected-card-clip">
@@ -25,14 +25,16 @@
 
     <g font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace">
       <text x="56" y="310" font-size="24" font-weight="700" fill="#5F5F5F">[ ]</text>
-      <text x="166" y="310" font-size="24" font-weight="700" fill="#3B8E90">[&lt;]</text>
-      <text x="276" y="310" font-size="24" font-weight="700" fill="#007173">[/]</text>
-      <text x="386" y="310" font-size="24" font-weight="700" fill="#2F7A3D">[x]</text>
+      <text x="152" y="310" font-size="24" font-weight="700" fill="#3B8E90">[&lt;]</text>
+      <text x="248" y="310" font-size="24" font-weight="700" fill="#007173">[/]</text>
+      <text x="344" y="310" font-size="24" font-weight="700" fill="#B7791F">[?]</text>
+      <text x="440" y="310" font-size="24" font-weight="700" fill="#2F7A3D">[x]</text>
 
       <text x="56" y="336" font-size="16" fill="#5F5F5F">Backlog</text>
-      <text x="166" y="336" font-size="16" fill="#5F5F5F">Ready</text>
-      <text x="276" y="336" font-size="16" fill="#007173">Doing</text>
-      <text x="386" y="336" font-size="16" fill="#5F5F5F">Done</text>
+      <text x="152" y="336" font-size="16" fill="#5F5F5F">Ready</text>
+      <text x="248" y="336" font-size="16" fill="#007173">Doing</text>
+      <text x="344" y="336" font-size="16" fill="#5F5F5F">Review</text>
+      <text x="440" y="336" font-size="16" fill="#5F5F5F">Done</text>
     </g>
 
     <text x="56" y="384" font-size="17" fill="#5F5F5F">MIT License  ·  macOS / Linux / Windows</text>
