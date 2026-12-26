@@ -68,6 +68,7 @@ export type ValidationResult = {
 	agent_cwd_warning: string?,
 	tag_session_errors: { [number]: TagSessionRowError },
 	tag_session_warnings: { [number]: string },
+	tag_sessions_conflict_error: string?,
 }
 
 local function deep_copy(val: any): any
@@ -472,6 +473,7 @@ function config_form.validate(draft: ConfigFormDraft, opts: ValidationOptions): 
 		agent_cwd_warning = nil,
 		tag_session_errors = {},
 		tag_session_warnings = {},
+		tag_sessions_conflict_error = nil,
 	}
 
 	-- 1. sync.scan_paths（可选；留空时运行时仅扫描 sync.inbox_path）
@@ -568,11 +570,13 @@ function config_form.validate(draft: ConfigFormDraft, opts: ValidationOptions): 
 
 	-- 7. agent.tag_sessions
 	local seen_ts_tags: { [string]: boolean } = {}
+	local has_non_empty_tag_session = false
 	for _, row in ipairs(draft.tag_sessions) do
 		local t_str = text.trim(row.tag)
 		local s_str = text.trim(row.session)
 		local c_str = text.trim(row.cwd)
 		if t_str ~= "" or s_str ~= "" or c_str ~= "" then
+			has_non_empty_tag_session = true
 			local row_err: TagSessionRowError = {}
 			local has_row_err = false
 			if t_str == "" then
@@ -609,6 +613,18 @@ function config_form.validate(draft: ConfigFormDraft, opts: ValidationOptions): 
 				res.has_errors = true
 			end
 		end
+	end
+
+	-- 8. 跨字段互斥：sync.default_tag 与 agent.tag_sessions 不得同时配置
+	if raw_default_tag ~= "" and has_non_empty_tag_session then
+		local conflict_msg = "配置了标签路由（agent.tag_sessions）时不可同时设置默认标签，请清空默认标签或移除标签路由"
+		if res.default_tag_error == nil then
+			res.default_tag_error = conflict_msg
+		else
+			res.default_tag_error = res.default_tag_error .. "；" .. conflict_msg
+		end
+		res.tag_sessions_conflict_error = "与「默认标签（sync.default_tag）」互斥，请先清空上方默认标签"
+		res.has_errors = true
 	end
 
 	return res

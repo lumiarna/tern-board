@@ -119,6 +119,18 @@ test("load_config 正常解析双必填配置、合并去重 effective_scan_targ
 			equal(ts.session, "api-service", "tag_session name")
 			equal(ts.cwd, "/Users/test/Workspace/api-service", "tag_session cwd")
 		end
+		assert(
+			cfg.default_tag_conflict_warning ~= nil and cfg.default_tag_conflict_warning:find("agent.tag_sessions", 1, true) ~= nil,
+			"load_config records default_tag vs tag_sessions conflict warning without blocking scan"
+		)
+		local found_conflict_warn = false
+		for _, w in ipairs(cfg.warnings or {}) do
+			if w:find("agent.tag_sessions", 1, true) ~= nil and w:find("sync.default_tag", 1, true) ~= nil then
+				found_conflict_warn = true
+				break
+			end
+		end
+		equal(found_conflict_warn, true, "conflict warning appended to cfg.warnings")
 	end
 end)
 

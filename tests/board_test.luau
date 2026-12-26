@@ -342,6 +342,7 @@ local function with_host_env(
 		config_error = nil,
 		scan_paths_error = nil,
 		inbox_path_error = nil,
+		default_tag_conflict_warning = nil,
 		has_scanned = true,
 		is_syncing = false,
 		scan_incomplete = false,
@@ -412,6 +413,7 @@ local function with_host_env(
 				config_error = meta.config_error,
 				scan_paths_error = meta.scan_paths_error,
 				inbox_path_error = meta.inbox_path_error,
+				default_tag_conflict_warning = meta.default_tag_conflict_warning,
 				has_scanned = meta.has_scanned == true,
 				is_syncing = meta.is_syncing == true,
 				scan_incomplete = meta.scan_incomplete == true,
@@ -791,6 +793,26 @@ test("config gate empty states: missing board.json, missing scan_paths, missing 
 		missing_config = false,
 		scan_paths_error = nil,
 		inbox_path_error = "Missing sync.inbox_path",
+		has_scanned = true,
+	})
+
+	-- 2d. 手改 JSON 同时存在 sync.default_tag 与 agent.tag_sessions -> 看板顶栏渲染非阻断冲突 warning badge
+	with_host_env("/tmp/tern-org-default-tag-conflict", SAMPLE_NOTE, { 13 }, function(h)
+		local cx = h.make_cx(13)
+		local st = h.def.init(cx, { h.dir }, nil)
+		local v = h.def.view(st, cx)
+		assert(find_node(v.layer, "modal-config-editor") == nil, "cards still visible when default_tag conflicts with tag_sessions")
+		local sub_txt = tree_text(find_node(v.main, "toolbar-sub"))
+		assert(
+			sub_txt:find("sync.default_tag 与 agent.tag_sessions 冲突", 1, true) ~= nil,
+			"toolbar-sub warns about default_tag vs tag_sessions conflict"
+		)
+		h.def.unmount(st, cx)
+	end, {
+		missing_config = false,
+		scan_paths_error = nil,
+		inbox_path_error = nil,
+		default_tag_conflict_warning = "Conflicting sync.default_tag '#work' with agent.tag_sessions",
 		has_scanned = true,
 	})
 

@@ -191,7 +191,7 @@ Board: 打开看板
 关键字段说明：
 - `sync.inbox_path`：看板新建任务的头插目标 `.md` 文件（写前会校验父目录已存在，不跨级自动建目录）；扫描时自动纳入。
 - `sync.scan_paths`：额外扫描的目录或 `.md` 文件列表，支持 `~` 与相对项目根目录路径；留空时仅扫描 `inbox_path`。
-- `sync.default_tag`（可选，单项目筛选场景使用；单看板多仓库配置 `agent.tag_sessions` 时通常不配）：看板新建任务自动附带该标签；配置后，所有扫描目标（含 `inbox_path`）仅同步包含该标签或其层级子标签的源任务。
+- `sync.default_tag`（可选，单项目筛选专用，**与 `agent.tag_sessions` 互斥**）：看板新建任务自动附带该标签；配置后，所有扫描目标（含 `inbox_path`）仅同步包含该标签或其层级子标签的源任务。可视化配置表单在存在 ≥ 1 条非空 `agent.tag_sessions` 路由时禁止同时保存 `sync.default_tag`；若直接手改 `.tern/board.json` 同时配置两者，看板保留既有扫描过滤行为并在顶栏显示警告提示引导修复。
 - `sync.exclude_tags`：排除匹配的标签（支持 `*` 通配符与层级子标签，优先级高于 `default_tag`）。
 - `sync.scan_interval`：后台周期扫描间隔，默认 `5m`，最小 `60s`（支持 `s` / `m` / `h` / `d`）。
 - `agent.cwd`：启动 `omp` 时的默认工作目录，缺省为项目根目录。

@@ -134,6 +134,7 @@ export type BoardUiState = {
 	config_error: string?,
 	scan_paths_error: string?,
 	inbox_path_error: string?,
+	default_tag_conflict_warning: string?,
 	wt_state: string?,
 	wt_progress: string?,
 	starting_session_ids: { [string]: boolean }?,
@@ -592,6 +593,14 @@ local function build_toolbar(ui: any, proj: board_model.BoardProjection, ui_stat
 		and ui_state.inbox_path_error ~= ""
 	then
 		table.insert(sub_items, ui.badge("⚠ 缺少合法 sync.inbox_path（新建/定时任务已拦截）", "warning"))
+	end
+	if
+		not ui_state.missing_config
+		and ui_state.scan_paths_error == nil
+		and type(ui_state.default_tag_conflict_warning) == "string"
+		and ui_state.default_tag_conflict_warning ~= ""
+	then
+		table.insert(sub_items, ui.badge("⚠ sync.default_tag 与 agent.tag_sessions 冲突，请打开配置调整", "warning"))
 	end
 	if ui_state.ai_undo_state ~= nil and ui_state.ai_undo_state.count > 0 then
 		local undo_st = ui_state.ai_undo_state

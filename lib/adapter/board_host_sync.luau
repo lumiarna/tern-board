@@ -33,6 +33,7 @@ export type InVmTasksSnapshot = {
 	config_error: string?,
 	scan_paths_error: string?,
 	inbox_path_error: string?,
+	default_tag_conflict_warning: string?,
 	has_scanned: boolean,
 	is_syncing: boolean,
 	scan_incomplete: boolean,
@@ -337,6 +338,7 @@ export type BlockState = {
 	config_error: string?,
 	scan_paths_error: string?,
 	inbox_path_error: string?,
+	default_tag_conflict_warning: string?,
 	wt_state: string?,
 	wt_progress: string?,
 	src_map: { [string]: task_writeback.SourceTask },
@@ -1227,6 +1229,7 @@ function M.reload_from_memory(st: BlockState, force: boolean): boolean
 			or (snap.config_error ~= st.config_error)
 			or (snap.scan_paths_error ~= st.scan_paths_error)
 			or (snap.inbox_path_error ~= st.inbox_path_error)
+			or (snap.default_tag_conflict_warning ~= st.default_tag_conflict_warning)
 		if force or meta_changed then
 			st.tasks_rev_seen = snap.rev
 			st.src_map = snap.src_map
@@ -1236,6 +1239,7 @@ function M.reload_from_memory(st: BlockState, force: boolean): boolean
 			st.config_error = snap.config_error
 			st.scan_paths_error = snap.scan_paths_error
 			st.inbox_path_error = snap.inbox_path_error
+			st.default_tag_conflict_warning = snap.default_tag_conflict_warning
 			changed = true
 		end
 	end

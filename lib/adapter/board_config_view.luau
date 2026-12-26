@@ -299,6 +299,9 @@ local function build_tag_sessions_field(ui: any, state: ConfigEditorUiState): an
 			{ key = "cfg-ts-actions", role = "board.cfg-inline-actions" }
 		)
 	)
+	if state.validation.tag_sessions_conflict_error ~= nil then
+		table.insert(rows, ui.text({ ui.span(state.validation.tag_sessions_conflict_error, "error") }))
+	end
 	return field_group(ui, "cfg-field-tag-sessions", "标签路由", rows, "agent.tag_sessions")
 end
 
@@ -476,7 +479,7 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 			role = "board.cfg-input-full",
 			text = state.draft.default_tag,
 			cursor = cursor_if_focused(state, "cfg-default-tag", state.draft.default_tag, state.cursors["cfg-default-tag"]),
-			placeholder = "可选，如 #work（新建任务默认附加）",
+			placeholder = "可选，单项目筛选用（仅同步含此标签任务并自动附加；与标签路由互斥）",
 		}),
 	}
 	if state.validation.default_tag_error ~= nil then

@@ -253,7 +253,7 @@ test("validate catches all syntax errors and emits non-blocking path warnings", 
 	is_true(v.tag_session_errors[11] ~= nil and v.tag_session_errors[11].tag ~= nil, "duplicate tag error")
 	is_true(v.tag_session_errors[11] ~= nil and v.tag_session_errors[11].session ~= nil, "missing session error")
 
-	-- 语法合法但磁盘路径不存在：不拦截保存，仅出黄字警告
+	-- 语法合法但磁盘路径不存在（单项目 default_tag 场景）：不拦截保存，仅出黄字警告
 	local valid_draft = config_form.empty_draft()
 	valid_draft.scan_paths = { { id = 1, value = "~/NotCreatedYet" } }
 	valid_draft.inbox_path = "~/NotCreatedYet/inbox.md"
@@ -261,9 +261,6 @@ test("validate catches all syntax errors and emits non-blocking path warnings", 
 	valid_draft.default_tag = "#work"
 	valid_draft.exclude_tags = { "#work" }
 	valid_draft.agent_cwd = "~/NoSuchDir"
-	valid_draft.tag_sessions = {
-		{ id = 20, tag = "#api", session = "api", cwd = "~/NoSuchApiDir" },
-	}
 	local v2 = config_form.validate(valid_draft, {
 		root = "/work/proj",
 		home = "/Users/dev",
@@ -275,7 +272,96 @@ test("validate catches all syntax errors and emits non-blocking path warnings", 
 	is_true(v2.inbox_path_warning ~= nil, "inbox_path parent warning present")
 	is_true(v2.exclude_tags_warning ~= nil, "default_tag vs exclude_tags conflict warning present")
 	is_true(v2.agent_cwd_warning ~= nil, "agent_cwd warning present")
-	is_true(v2.tag_session_warnings[20] ~= nil, "tag_session cwd warning present")
+
+	-- 多仓库 tag_sessions 路径不存在（不配 default_tag）：同样仅出黄字警告不拦截保存
+	local multi_draft = config_form.empty_draft()
+	multi_draft.inbox_path = "~/NotCreatedYet/inbox.md"
+	multi_draft.tag_sessions = {
+		{ id = 20, tag = "#api", session = "api", cwd = "~/NoSuchApiDir" },
+	}
+	local v2_multi = config_form.validate(multi_draft, {
+		root = "/work/proj",
+		home = "/Users/dev",
+		file_exists = function() return false end,
+		is_existing_dir = function() return false end,
+	})
+	equal(v2_multi.has_errors, false, "multi-repo draft without default_tag passes validation")
+	is_true(v2_multi.tag_session_warnings[20] ~= nil, "tag_session cwd warning present")
+	equal(v2_multi.tag_sessions_conflict_error, nil, "no conflict error without default_tag")
+
+	-- 跨字段互斥：sync.default_tag 与 ≥ 1 条非空 agent.tag_sessions 行互斥，表单硬拦截且两端报错
+	local conflict_draft = config_form.empty_draft()
+	conflict_draft.default_tag = "#work"
+	conflict_draft.tag_sessions = {
+		{ id = 30, tag = "#api", session = "api", cwd = "~/repo/api" },
+	}
+	local v_conflict = config_form.validate(conflict_draft, {
+		root = "/work/proj",
+		home = "/Users/dev",
+		file_exists = function() return true end,
+		is_existing_dir = function() return true end,
+	})
+	equal(v_conflict.has_errors, true, "default_tag + tag_sessions blocks save")
+	is_true(v_conflict.default_tag_error ~= nil, "default_tag_error set on conflict")
+	is_true(v_conflict.tag_sessions_conflict_error ~= nil, "tag_sessions_conflict_error set on conflict")
+
+	-- 即使 tag_sessions 仅填写了其中一个字段（如仅 tag），也视为非空行触发互斥
+	conflict_draft.tag_sessions = {
+		{ id = 31, tag = "#api", session = "", cwd = "" },
+	}
+	local v_partial_conflict = config_form.validate(conflict_draft, {
+		root = "/work/proj",
+		home = "/Users/dev",
+		file_exists = function() return true end,
+		is_existing_dir = function() return true end,
+	})
+	equal(v_partial_conflict.has_errors, true, "partial tag_session row still triggers conflict")
+	is_true(v_partial_conflict.default_tag_error ~= nil, "default_tag_error set for partial row")
+	is_true(v_partial_conflict.tag_sessions_conflict_error ~= nil, "tag_sessions_conflict_error set for partial row")
+
+	-- 若 default_tag 本身格式非法且同时存在非空 tag_sessions 行，格式错误与互斥错误均保留
+	conflict_draft.default_tag = "#bad tag"
+	local v_bad_and_conflict = config_form.validate(conflict_draft, {
+		root = "/work/proj",
+		home = "/Users/dev",
+		file_exists = function() return true end,
+		is_existing_dir = function() return true end,
+	})
+	equal(v_bad_and_conflict.has_errors, true, "invalid default_tag + tag_sessions blocks save")
+	contains(v_bad_and_conflict.default_tag_error or "", "不含空格", "preserves format error on default_tag")
+	contains(v_bad_and_conflict.default_tag_error or "", "标签路由", "appends conflict error on default_tag")
+	is_true(v_bad_and_conflict.tag_sessions_conflict_error ~= nil, "tag_sessions_conflict_error still set")
+
+	-- 全空草稿路由行（点击添加路由未填写）不触发互斥
+	local blank_row_draft = config_form.empty_draft()
+	blank_row_draft.default_tag = "#work"
+	blank_row_draft.tag_sessions = {
+		{ id = 32, tag = " ", session = "", cwd = "" },
+	}
+	local v_blank_row = config_form.validate(blank_row_draft, {
+		root = "/work/proj",
+		home = "/Users/dev",
+		file_exists = function() return true end,
+		is_existing_dir = function() return true end,
+	})
+	equal(v_blank_row.has_errors, false, "blank tag_session draft row does not trigger conflict")
+	equal(v_blank_row.default_tag_error, nil, "no default_tag_error for blank row")
+	equal(v_blank_row.tag_sessions_conflict_error, nil, "no tag_sessions_conflict_error for blank row")
+
+	-- 清空 default_tag 后立即解阻
+	conflict_draft.default_tag = ""
+	conflict_draft.tag_sessions = {
+		{ id = 33, tag = "#api", session = "api", cwd = "~/repo/api" },
+	}
+	local v_resolved = config_form.validate(conflict_draft, {
+		root = "/work/proj",
+		home = "/Users/dev",
+		file_exists = function() return true end,
+		is_existing_dir = function() return true end,
+	})
+	equal(v_resolved.has_errors, false, "clearing default_tag resolves conflict")
+	equal(v_resolved.default_tag_error, nil, "default_tag_error cleared")
+	equal(v_resolved.tag_sessions_conflict_error, nil, "tag_sessions_conflict_error cleared")
 
 	-- 默认空白草稿（预填 inbox_path = TASKS.md，scan_paths 留空）：直接通过校验，输出省略 scan_paths，且可被 config.load_config 合法加载并扫描
 	local inbox_only_draft = config_form.empty_draft()
@@ -935,6 +1021,77 @@ test("R-06: config overlay protocol uses = actions, board.ed-wrap-row, and stand
 
 	blk.unmount(st, cx)
 	board_host.set_ports(nil)
+end)
+
+test("board_config_view renders default_tag guidance and dual-side conflict errors", function()
+	local ui = make_ui()
+	local draft = config_form.empty_draft()
+	draft.default_tag = "#work"
+	draft.tag_sessions = {
+		{ id = 10, tag = "#api", session = "api", cwd = "~/repo/api" },
+	}
+	local validation = config_form.validate(draft, {
+		root = "/work/proj",
+		home = "/Users/dev",
+		file_exists = function() return true end,
+		is_existing_dir = function() return true end,
+	})
+	local tree = board_config_view.build_overlay(ui, {
+		locked = false,
+		focused_field = nil,
+		config_path = "/work/proj/.tern/board.json",
+		status = "ok",
+		parse_error = nil,
+		draft = draft,
+		cursors = {},
+		exclude_tag_input = "",
+		exclude_tag_cursor = 0,
+		exclude_tag_input_error = nil,
+		validation = validation,
+		dirty = true,
+		saving = false,
+		save_error = nil,
+		close_confirm = false,
+		overwrite_confirm = false,
+	}, 120)
+
+	local dt_input = find_node_by_key(tree, "cfg-default-tag")
+	is_true(dt_input ~= nil, "default_tag input rendered")
+	local dt_props = if type(dt_input.p) == "table" and dt_input.p.placeholder ~= nil then dt_input.p else dt_input.props
+	contains(dt_props.placeholder or "", "单项目筛选", "default_tag placeholder explains single-project filter")
+	contains(dt_props.placeholder or "", "互斥", "default_tag placeholder mentions mutual exclusion")
+
+	local dt_field = find_node_by_key(tree, "cfg-field-default-tag")
+	local ts_field = find_node_by_key(tree, "cfg-field-tag-sessions")
+	is_true(dt_field ~= nil and ts_field ~= nil, "both field groups rendered")
+
+	local function collect_error_texts(node: any, out: { string })
+		if type(node) ~= "table" then
+			return
+		end
+		if node.t == "span" and node.s == "error" and type(node.v) == "string" then
+			table.insert(out, node.v)
+		elseif node.kind == "span" and node.style == "error" and type(node.text) == "string" then
+			table.insert(out, node.text)
+		end
+		for _, child in ipairs(node.children or node.c or {}) do
+			collect_error_texts(child, out)
+		end
+		if type(node.spans) == "table" then
+			for _, sp in ipairs(node.spans) do
+				collect_error_texts(sp, out)
+			end
+		end
+	end
+
+	local dt_errs: { string } = {}
+	collect_error_texts(dt_field, dt_errs)
+	local ts_errs: { string } = {}
+	collect_error_texts(ts_field, ts_errs)
+	is_true(#dt_errs > 0, "default_tag field renders error span on conflict")
+	is_true(#ts_errs > 0, "tag_sessions field renders error span on conflict")
+	contains(table.concat(dt_errs, " "), "agent.tag_sessions", "default_tag error mentions agent.tag_sessions")
+	contains(table.concat(ts_errs, " "), "sync.default_tag", "tag_sessions error mentions sync.default_tag")
 end)
 
 print("config_form_test: " .. tostring(cases) .. " cases passed")

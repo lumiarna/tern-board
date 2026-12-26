@@ -75,6 +75,7 @@ export type InVmTasksSnapshot = {
 	config_error: string?,
 	scan_paths_error: string?,
 	inbox_path_error: string?,
+	default_tag_conflict_warning: string?,
 	has_scanned: boolean,
 	is_syncing: boolean,
 	scan_incomplete: boolean,
@@ -299,6 +300,7 @@ local function compute_config_sig(proj: state.ProjectState, fault: ProjectConfig
 		cfg.config_error or "",
 		cfg.scan_paths_error or "",
 		cfg.inbox_path_error or "",
+		cfg.default_tag_conflict_warning or "",
 		table.concat(cfg.scan_paths or {}, "\1"),
 		table.concat(cfg.exclude_tag_keys or {}, "\1"),
 	}
@@ -422,6 +424,7 @@ local function mark_existing_project_config_fault(norm_root: string, missing: bo
 	existing.cfg.config_error = err_msg
 	existing.cfg.scan_paths_error = if missing then "Missing .tern/board.json" else err_msg
 	existing.cfg.inbox_path_error = if missing then "Missing .tern/board.json" else err_msg
+	existing.cfg.default_tag_conflict_warning = nil
 	existing.cfg.scan_paths = {}
 	existing.cfg.inbox_path = nil
 	if changed then
@@ -708,6 +711,7 @@ function sync_host.get_project_tasks_snapshot(pid: string, root: string?): InVmT
 			config_error = eff_err,
 			scan_paths_error = if is_missing then "Missing .tern/board.json" else eff_err,
 			inbox_path_error = if is_missing then "Missing .tern/board.json" else eff_err,
+			default_tag_conflict_warning = nil,
 			has_scanned = false,
 			is_syncing = false,
 			scan_incomplete = false,
@@ -733,6 +737,7 @@ function sync_host.get_project_tasks_snapshot(pid: string, root: string?): InVmT
 		config_error = proj.cfg.config_error,
 		scan_paths_error = proj.cfg.scan_paths_error,
 		inbox_path_error = proj.cfg.inbox_path_error,
+		default_tag_conflict_warning = proj.cfg.default_tag_conflict_warning,
 		has_scanned = proj.has_scanned == true,
 		is_syncing = state.is_scanning(proj),
 		scan_incomplete = proj.scan_incomplete == true,

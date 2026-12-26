@@ -25,6 +25,7 @@ type ValidatedConfigData = {
 	tag_labels: { [string]: string },
 	invalid_tags: { [string]: string },
 	warnings: { string },
+	default_tag_conflict_warning: string?,
 	scan_paths_error: string?,
 	inbox_path_error: string?,
 	config_error: string?,
@@ -331,6 +332,7 @@ local function validate_raw_config(raw_table: any, norm_root: string, home: stri
 		tag_labels = {},
 		invalid_tags = {},
 		warnings = {},
+		default_tag_conflict_warning = nil,
 		scan_paths_error = nil,
 		inbox_path_error = nil,
 		config_error = nil,
@@ -343,6 +345,16 @@ local function validate_raw_config(raw_table: any, norm_root: string, home: stri
 	end
 	validate_sync_section(raw_table.sync, norm_root, home, out)
 	validate_agent_section(raw_table.agent, norm_root, home, out)
+	if
+		out.default_tag_key ~= nil
+		and (next(out.tag_sessions) ~= nil or next(out.invalid_tags) ~= nil)
+	then
+		local msg = "Conflicting sync.default_tag '#"
+			.. (out.default_tag_label or out.default_tag_key)
+			.. "' with agent.tag_sessions: remove sync.default_tag when using tag_sessions routing"
+		out.default_tag_conflict_warning = msg
+		table.insert(out.warnings, msg)
+	end
 	return out
 end
 
@@ -380,6 +392,7 @@ export type BoardConfig = {
 	tag_labels: { [string]: string }?,
 	invalid_tags: { [string]: string }?,
 	warnings: { string }?,
+	default_tag_conflict_warning: string?,
 	scan_paths_error: string?,
 	inbox_path_error: string?,
 	config_error: string?,
@@ -535,6 +548,7 @@ function config.configs_equal(a: BoardConfig?, b: BoardConfig?): boolean
 		and a.default_tag_key == b.default_tag_key
 		and a.default_tag_label == b.default_tag_label
 		and a.agent_cwd == b.agent_cwd
+		and a.default_tag_conflict_warning == b.default_tag_conflict_warning
 		and a.scan_paths_error == b.scan_paths_error
 		and a.inbox_path_error == b.inbox_path_error
 		and a.config_error == b.config_error
@@ -582,6 +596,7 @@ function config.load_config(
 		tag_labels = validated.tag_labels,
 		invalid_tags = validated.invalid_tags,
 		warnings = validated.warnings,
+		default_tag_conflict_warning = validated.default_tag_conflict_warning,
 		scan_paths_error = validated.scan_paths_error,
 		inbox_path_error = validated.inbox_path_error,
 		config_error = validated.config_error,
