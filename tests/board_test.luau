@@ -1252,8 +1252,8 @@ test("keyboard workflow, live agent card highlight, session row click, and board
 		cmd_ports.host().resolve_card_snapshot_by_id_async = orig_resolve
 		equal(resolve_called, false, "board_bridge never resolves/mutates cards for removed pure-data ops")
 
-		-- 3.5 op=pick-session-link 正确调用 5 参 cmd_session.prompt_and_pick_omp_session 并写回会话链接
-		local picked_args: { sid: string?, title: string?, wt: string? } = {}
+		-- 3.5 op=pick-session-link 正确调用 5 参 cmd_session.prompt_and_pick_omp_session、写回会话链接并对齐推进 Backlog/Ready -> Doing
+		local picked_args: { sid: string?, title: string?, wt: string?, advance: boolean?, unique: boolean? } = {}
 		local orig_pick = cmd_session.prompt_and_pick_omp_session
 		local orig_resolve2 = cmd_ports.host().resolve_card_snapshot_by_id_async
 		local orig_mutate_card_sync = source_sync.mutate_card
@@ -1262,7 +1262,7 @@ test("keyboard workflow, live agent card highlight, session row click, and board
 				id_key = "a1",
 				card_id = "A1",
 				task_id = "A1",
-				lane = "Doing",
+				lane = "Backlog",
 				raw_text = "Task A1 🆔 A1",
 				clean_title = "Task A1",
 				body = "",
@@ -1276,6 +1276,8 @@ test("keyboard workflow, live agent card highlight, session row click, and board
 			on_picked("11111111-1111-4111-8111-111111111111", "Picked Title", pick_cx, "feat-picked")
 		end
 		source_sync.mutate_card = function(_p, _id, patch)
+			picked_args.advance = patch.advance_to_doing
+			picked_args.unique = patch.enforce_unique_session_id
 			if patch.session_link_upsert then
 				picked_args.sid = patch.session_link_upsert.session_id
 				picked_args.title = patch.session_link_upsert.title
@@ -1295,6 +1297,8 @@ test("keyboard workflow, live agent card highlight, session row click, and board
 		equal(picked_args.sid, "11111111-1111-4111-8111-111111111111", "pick-session-link upserted session_id")
 		equal(picked_args.title, "Picked Title", "pick-session-link upserted title")
 		equal(picked_args.wt, "feat-picked", "pick-session-link upserted worktree_branch")
+		equal(picked_args.advance, true, "pick-session-link enables advance_to_doing")
+		equal(picked_args.unique, true, "pick-session-link enables enforce_unique_session_id")
 
 		-- 4. open_board_for_root 去重：已有标题为「看板」的同项目窗格时直接 focus，不新建 tab
 		local focused_pane: number? = nil

@@ -787,4 +787,109 @@ function task_properties.validate_model_spec(model: string?): (boolean, string?)
 	return true, nil
 end
 
+export type SortableCard = {
+	completed: string?,
+	due: string?,
+	priority: string?,
+	scheduled: string?,
+	start_date: string?,
+	created: string?,
+	id_key: string?,
+}
+
+local PRIORITY_RANK: { [string]: number } = {
+	["1"] = 1,
+	["2"] = 2,
+	["3"] = 3,
+	["4"] = 4,
+	["5"] = 5,
+}
+
+local function priority_rank(p: string?): number
+	if p ~= nil then
+		return PRIORITY_RANK[p] or 3.5
+	end
+	return 3.5
+end
+
+local function compare_optional_string(a: string?, b: string?, ascending: boolean, nil_first: boolean): boolean?
+	if a ~= nil and b ~= nil then
+		if a ~= b then
+			return if ascending then a < b else a > b
+		end
+		return nil
+	end
+	if a == nil and b == nil then
+		return nil
+	end
+	if a == nil then
+		return nil_first
+	end
+	return not nil_first
+end
+
+local function compare_id_key_desc(a: string?, b: string?): boolean?
+	if a == nil or b == nil then
+		return compare_optional_string(a, b, false, false)
+	end
+	if a == b then
+		return nil
+	end
+	local a_num = if a:match("^%d+$") then tonumber(a) else nil
+	local b_num = if b:match("^%d+$") then tonumber(b) else nil
+	if a_num ~= nil and b_num ~= nil then
+		if a_num ~= b_num then
+			return a_num > b_num
+		end
+		return a > b
+	end
+	if a_num ~= nil then
+		return true
+	end
+	if b_num ~= nil then
+		return false
+	end
+	return a > b
+end
+
+-- 看板与任务选择器共享的统一确定性排序规则：
+-- 1. completed（✅）降序  2. due（📅）升序  3. priority 升序（无优先级按 3.5 计）
+-- 4. scheduled（⏳）升序（无值优先）  5. start_date（🛫）升序（无值优先）
+-- 6. created（➕）降序  7. id_key 降序（纯数字按数值降序且优先于非纯数字，非纯数字按字符串降序）
+function task_properties.compare_cards<T>(a: T, b: T): boolean
+	local ca = (a :: any) :: SortableCard
+	local cb = (b :: any) :: SortableCard
+
+	local completed_cmp = compare_optional_string(ca.completed, cb.completed, false, false)
+	if completed_cmp ~= nil then
+		return completed_cmp
+	end
+	local due_cmp = compare_optional_string(ca.due, cb.due, true, false)
+	if due_cmp ~= nil then
+		return due_cmp
+	end
+	local pa = priority_rank(ca.priority)
+	local pb = priority_rank(cb.priority)
+	if pa ~= pb then
+		return pa < pb
+	end
+	local scheduled_cmp = compare_optional_string(ca.scheduled, cb.scheduled, true, true)
+	if scheduled_cmp ~= nil then
+		return scheduled_cmp
+	end
+	local start_cmp = compare_optional_string(ca.start_date, cb.start_date, true, true)
+	if start_cmp ~= nil then
+		return start_cmp
+	end
+	local created_cmp = compare_optional_string(ca.created, cb.created, false, false)
+	if created_cmp ~= nil then
+		return created_cmp
+	end
+	local id_cmp = compare_id_key_desc(ca.id_key, cb.id_key)
+	if id_cmp ~= nil then
+		return id_cmp
+	end
+	return false
+end
+
 return task_properties

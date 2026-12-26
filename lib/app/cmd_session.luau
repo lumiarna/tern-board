@@ -236,11 +236,66 @@ function cmd_session.prompt_title_and_create_card(
 	end)
 end
 
-function cmd_session.inspect_omp_pane_and_add_task(
+local TASK_PRIORITY_LABELS: { [string]: string } = {
+	["1"] = const.PRIORITY_HIGHEST_EMOJI .. " 最高",
+	["2"] = const.PRIORITY_HIGH_EMOJI .. " 高",
+	["3"] = const.PRIORITY_MEDIUM_EMOJI .. " 中",
+	["4"] = const.PRIORITY_LOW_EMOJI .. " 低",
+	["5"] = const.PRIORITY_LOWEST_EMOJI .. " 最低",
+}
+
+-- 纯函数：格式化候选任务的次要信息行（泳道 · 优先级 · 截止日 · 标签 · 已有会话数）。
+function cmd_session.format_task_pick_detail(task: cmd_ports.LinkableTaskSummary): string
+	local parts: { string } = { task.lane }
+	if task.priority ~= nil and TASK_PRIORITY_LABELS[task.priority] ~= nil then
+		table.insert(parts, TASK_PRIORITY_LABELS[task.priority])
+	end
+	if task.due ~= nil and task.due ~= "" then
+		table.insert(parts, const.DUE_EMOJI .. " " .. task.due)
+	end
+	if type(task.tags) == "table" and #task.tags > 0 then
+		local tag_tokens: { string } = {}
+		for _, t in ipairs(task.tags) do
+			local clean = text.clean_tag_name(t)
+			if clean ~= nil then
+				table.insert(tag_tokens, "#" .. clean)
+			end
+		end
+		if #tag_tokens > 0 then
+			table.insert(parts, table.concat(tag_tokens, " "))
+		end
+	end
+	if task.session_count > 0 then
+		table.insert(parts, const.CHAT_EMOJI .. " " .. tostring(task.session_count))
+	end
+	return table.concat(parts, " · ")
+end
+
+-- 纯函数：构造「关联已有任务」平铺选择器列表（按传入排序结果保持一致）。
+function cmd_session.build_task_pick_items(tasks: { cmd_ports.LinkableTaskSummary }): { PickItem }
+	local items: { PickItem } = {}
+	for _, task in ipairs(tasks) do
+		local title_preview = if task.clean_title ~= "" then task.clean_title else "(无标题)"
+		table.insert(items, {
+			label = string.format("[%s] %s", task.id, title_preview),
+			detail = cmd_session.format_task_pick_detail(task),
+			task = task,
+		})
+	end
+	return items
+end
+
+-- 公共前置管线：检查当前 omp 窗格的会话文件、校验唯一绑定并提取首行标题，就绪后交由回调执行建卡或关联已有任务。
+local function inspect_omp_pane_unlinked_session(
 	active_cx: WindowCx,
 	pane_id: number,
 	target_proj: state.ProjectState,
-	match_info: config.AgentBoardMatch
+	on_ready: (
+		next_cx: WindowCx,
+		refreshed_proj: state.ProjectState,
+		sid: string,
+		found_title: string?
+	) -> ()
 )
 	local hooks = cmd_ports.host().get_hooks()
 	if hooks and hooks.register_or_refresh_project then
@@ -313,11 +368,6 @@ function cmd_session.inspect_omp_pane_and_add_task(
 				return
 			end
 
-			local wt_branch = match_info.worktree_branch
-			local extra_tags: { string }? = if match_info.auto_tag and match_info.auto_tag ~= ""
-				then { match_info.auto_tag }
-				else nil
-
 			cmd_ports.agent().read_first_line_title(
 				session_file,
 				proc_run,
@@ -328,15 +378,7 @@ function cmd_session.inspect_omp_pane_and_add_task(
 					if not next_cx then
 						return
 					end
-					cmd_session.prompt_title_and_create_card(
-						next_cx,
-						target_proj,
-						sid :: string,
-						found_title,
-						wt_branch,
-						extra_tags,
-						pane_id
-					)
+					on_ready(next_cx, target_proj, sid :: string, found_title)
 				end
 			)
 		end
@@ -346,14 +388,20 @@ function cmd_session.inspect_omp_pane_and_add_task(
 	end
 end
 
-function cmd_session.run_add_task_from_agent_pane(cx: WindowCx, focused_info: PaneInfo)
+-- 公共看板匹配管线：校验本地 omp Agent Pane，并按 `pane.cwd`（含 Worktree）匹配单/多看板。
+local function resolve_agent_pane_board_and_run(
+	cx: WindowCx,
+	focused_info: PaneInfo,
+	action_label: string,
+	on_matched: (active_cx: WindowCx, pane_id: number, proj: state.ProjectState, match_info: config.AgentBoardMatch) -> ()
+)
 	if status.is_remote_pane(focused_info :: any) then
-		cx:toast("info", "不支持的 Agent 窗格", "远程 SSH Agent 窗格暂不支持新建任务。")
+		cx:toast("info", "不支持的 Agent 窗格", "远程 SSH Agent 窗格暂不支持" .. action_label .. "。")
 		return
 	end
 	cmd_ports.host().refresh_omp_agent_panes(cx, focused_info.pane)
 	if not status.is_omp_agent_pane(focused_info :: any, cmd_ports.host().panes.omp_agent_panes) then
-		cx:toast("info", "不支持的 Agent 窗格", "当前仅支持在 omp Agent 窗格中新建任务。")
+		cx:toast("info", "不支持的 Agent 窗格", "当前仅支持在 omp Agent 窗格中" .. action_label .. "。")
 		return
 	end
 	local hooks = cmd_ports.host().get_hooks()
@@ -384,7 +432,7 @@ function cmd_session.run_add_task_from_agent_pane(cx: WindowCx, focused_info: Pa
 		return
 	end
 	if #matches == 1 then
-		cmd_session.inspect_omp_pane_and_add_task(cx, focused_info.pane, matches[1].proj, matches[1].match)
+		on_matched(cx, focused_info.pane, matches[1].proj, matches[1].match)
 		return
 	end
 
@@ -408,11 +456,145 @@ function cmd_session.run_add_task_from_agent_pane(cx: WindowCx, focused_info: Pa
 		if chosen then
 			cmd_ports.host().schedule_yield(1, pick_cx, function(next_cx: WindowCx?)
 				if next_cx then
-					cmd_session.inspect_omp_pane_and_add_task(next_cx, focused_info.pane, chosen.proj, chosen.match)
+					on_matched(next_cx, focused_info.pane, chosen.proj, chosen.match)
 				end
 			end)
 		end
 	end)
+end
+
+function cmd_session.inspect_omp_pane_and_add_task(
+	active_cx: WindowCx,
+	pane_id: number,
+	target_proj: state.ProjectState,
+	match_info: config.AgentBoardMatch
+)
+	inspect_omp_pane_unlinked_session(
+		active_cx,
+		pane_id,
+		target_proj,
+		function(next_cx, refreshed_proj, sid, found_title)
+			local wt_branch = match_info.worktree_branch
+			local extra_tags: { string }? = if match_info.auto_tag and match_info.auto_tag ~= ""
+				then { match_info.auto_tag }
+				else nil
+			cmd_session.prompt_title_and_create_card(
+				next_cx,
+				refreshed_proj,
+				sid,
+				found_title,
+				wt_branch,
+				extra_tags,
+				pane_id
+			)
+		end
+	)
+end
+
+function cmd_session.inspect_omp_pane_and_link_task(
+	active_cx: WindowCx,
+	pane_id: number,
+	target_proj: state.ProjectState,
+	match_info: config.AgentBoardMatch
+)
+	inspect_omp_pane_unlinked_session(
+		active_cx,
+		pane_id,
+		target_proj,
+		function(next_cx, refreshed_proj, sid, found_title)
+			cmd_ports.host().list_linkable_tasks_async(
+				refreshed_proj,
+				match_info.base_cwd,
+				next_cx,
+				function(res: cmd_ports.ListLinkableTasksResult, list_cx: WindowCx?)
+					local cur_cx = list_cx or next_cx
+					if not res.ok then
+						cur_cx:toast("error", "获取任务列表失败", tostring(res.err or "无法读取目标看板任务。"))
+						return
+					end
+					if res.can_scan == false then
+						cur_cx:toast(
+							"error",
+							"未配置有效的扫描源",
+							res.scan_paths_error or res.config_error or "请在 .tern/board.json 中配置 sync.inbox_path（或 sync.scan_paths）。"
+						)
+						return
+					end
+					if #res.tasks == 0 then
+						if res.has_scanned == false then
+							cur_cx:toast("info", "看板尚未完成扫描", "请等待同步完成后重试，或在看板中点击「同步」。")
+						else
+							cur_cx:toast("info", "无可关联的未完成任务", "当前看板中没有符合条件的未完成任务。")
+						end
+						return
+					end
+
+					local items = cmd_session.build_task_pick_items(res.tasks)
+					cur_cx:pick({
+						placeholder = "选择要关联的已有任务",
+						icon = "link",
+						action = "关联任务",
+						items = items,
+					}):next(function(choice: PickItem?, _perr: string?, pick_cx: WindowCx?)
+						if not choice or not pick_cx then
+							return
+						end
+						local chosen_task = (choice :: any).task :: cmd_ports.LinkableTaskSummary?
+						if not chosen_task then
+							return
+						end
+
+						local clean_stitle = if found_title then text.trim((found_title:gsub("[\r\n]+", " "))) else ""
+						local patch: source_sync.CardMutationPatch = {
+							advance_to_doing = true,
+							enforce_unique_session_id = true,
+							auto_tag_if_compatible = match_info.auto_tag,
+							session_link_upsert = {
+								session_id = sid,
+								title = if clean_stitle ~= "" then clean_stitle else nil,
+								worktree_branch = match_info.worktree_branch,
+							},
+						}
+
+						cmd_ports.host().schedule_yield(1, pick_cx, function(work_cx: WindowCx?)
+							if not work_cx then
+								return
+							end
+							cmd_ports.host().mutate_card_async(
+								refreshed_proj,
+								chosen_task.id_key,
+								patch,
+								work_cx,
+								function(ok_m: boolean, err_m: string?, done_cx: WindowCx?)
+									local eff_cx = done_cx or work_cx
+									if not ok_m then
+										eff_cx:toast("error", "关联任务失败", tostring(err_m or "写入源笔记失败。"))
+										return
+									end
+									cmd_ports.host().bind_agent_pane_and_sync(eff_cx, sid, pane_id, chosen_task.id)
+									cmd_ports.host().publish_agent_states(eff_cx)
+									cmd_ports.host().schedule_yield(1, eff_cx, function(sync_cx: WindowCx?)
+										cmd_ports.host().refresh_chrome()
+										cmd_ports.host().sync_agent_tab_colors(sync_cx)
+										cmd_ports.host().publish_agent_states(sync_cx)
+									end)
+									eff_cx:toast("success", "已关联任务: " .. chosen_task.id, chosen_task.clean_title)
+								end
+							)
+						end)
+					end)
+				end
+			)
+		end
+	)
+end
+
+function cmd_session.run_add_task_from_agent_pane(cx: WindowCx, focused_info: PaneInfo)
+	resolve_agent_pane_board_and_run(cx, focused_info, "新建任务", cmd_session.inspect_omp_pane_and_add_task)
+end
+
+function cmd_session.run_link_task_from_agent_pane(cx: WindowCx, focused_info: PaneInfo)
+	resolve_agent_pane_board_and_run(cx, focused_info, "关联任务", cmd_session.inspect_omp_pane_and_link_task)
 end
 
 function cmd_session.run_add_task_for_project(cx: WindowCx, proj: state.ProjectState)
@@ -483,6 +665,20 @@ function cmd_session.run_add_task(cx: WindowCx)
 		return
 	end
 	cmd_session.run_add_task_for_project(cx, proj)
+end
+
+function cmd_session.run_link_task(cx: WindowCx)
+	local hooks = cmd_ports.host().get_hooks()
+	if not hooks then
+		return
+	end
+	local focused_id = cx.session:focused()
+	local focused_info = cmd_ports.host().find_pane_info(cx, focused_id)
+	if not focused_info or focused_info.kind ~= "agent" then
+		cx:toast("info", "不支持的 Agent 窗格", "请在未关联任务的 omp Agent 窗格中执行关联任务。")
+		return
+	end
+	cmd_session.run_link_task_from_agent_pane(cx, focused_info)
 end
 
 -- 核心不变量 10：在调用 `cx.hosts:terminal` 启动 `omp` 之前必须先冻结 `before_by_dir` 静态快照！

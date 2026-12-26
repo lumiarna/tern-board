@@ -1,5 +1,5 @@
 --!strict
--- Layer 4: 5 条 Palette 命令注册入口、项目同步与冲突修复编排（严禁注册独立 sync / link-session / unlink-session / start-session / open-session）。
+-- Layer 4: 6 条 Palette 命令注册入口、项目同步与冲突修复编排（严禁注册独立 sync / link-session / unlink-session / start-session / open-session）。
 
 local cmd_ports = require("../app/cmd_ports")
 local cmd_session = require("../app/cmd_session")
@@ -332,6 +332,24 @@ end
 
 board_bridge.set_project_sync_handler(commands.run_scan_for_project)
 
+local function available_unlinked_agent_pane(cx: WindowCx): boolean
+	local ok, focused_id = pcall(function()
+		return cx.session:focused()
+	end)
+	if not ok or focused_id == nil then
+		return false
+	end
+	local host = cmd_ports.host()
+	local focused_info = host.find_pane_info(cx, focused_id)
+	return status.is_unlinked_agent_pane_command_available(
+		focused_info :: any,
+		state.projects_by_pid,
+		host.panes.omp_agent_panes,
+		host.panes.linked_task_by_pane,
+		state.worktree_index
+	)
+end
+
 local function make_agent_pane_task_available(require_undone: boolean): (cx: WindowCx) -> boolean
 	return function(cx: WindowCx): boolean
 		local ok, focused_id = pcall(function()
@@ -376,7 +394,18 @@ function commands.register(custom_cmd_fn: ((CommandDef) -> ())?)
 		end,
 	})
 
-	-- 3. Board: 编辑任务（仅在已关联任务的 omp 窗格露出；状态栏同源依赖）
+	-- 3. Board: 关联任务（仅在未关联任务的 omp 窗格露出；状态栏同源依赖）
+	register_cmd({
+		id = "link-task",
+		title = "Board: 关联任务",
+		icon = "link",
+		available = available_unlinked_agent_pane,
+		run = function(cx: WindowCx)
+			cmd_session.run_link_task(cx)
+		end,
+	})
+
+	-- 4. Board: 编辑任务（仅在已关联任务的 omp 窗格露出；状态栏同源依赖）
 	register_cmd({
 		id = "edit-task",
 		title = "Board: 编辑任务",
@@ -385,7 +414,7 @@ function commands.register(custom_cmd_fn: ((CommandDef) -> ())?)
 		run = run_edit_task,
 	})
 
-	-- 4. Board: 新建 Worktree（仅在已关联未完成任务的 omp 窗格露出；状态栏同源依赖）
+	-- 5. Board: 新建 Worktree（仅在已关联未完成任务的 omp 窗格露出；状态栏同源依赖）
 	register_cmd({
 		id = "start-worktree",
 		title = "Board: 新建 Worktree",
@@ -394,7 +423,7 @@ function commands.register(custom_cmd_fn: ((CommandDef) -> ())?)
 		run = cmd_worktree_create.run_start_worktree,
 	})
 
-	-- 5. Board: 完成任务（仅在已关联未完成任务的 omp 窗格露出；状态栏同源依赖）
+	-- 6. Board: 完成任务（仅在已关联未完成任务的 omp 窗格露出；状态栏同源依赖）
 	register_cmd({
 		id = "complete-task",
 		title = "Board: 完成任务",

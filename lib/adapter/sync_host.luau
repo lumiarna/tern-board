@@ -1054,6 +1054,20 @@ function sync_host.handle_message(ev: any, _cx: any): any
 		}
 	end
 
+	if op == "list_linkable_tasks" then
+		local base_cwd = if type(data.base_cwd) == "string" and data.base_cwd ~= "" then data.base_cwd else nil
+		local can_scan = config.can_scan(proj.cfg)
+		local tasks = if can_scan then source_sync.list_linkable_tasks(proj, base_cwd) else {}
+		return {
+			ok = true,
+			tasks = tasks,
+			has_scanned = proj.has_scanned == true,
+			can_scan = can_scan,
+			scan_paths_error = proj.cfg.scan_paths_error,
+			config_error = proj.cfg.config_error,
+		}
+	end
+
 	if op == "get_card_detail" then
 		local id_key = tostring(data.id_key or ""):lower()
 		local cur_rev = project_revs[proj.cfg.pid] or global_rev

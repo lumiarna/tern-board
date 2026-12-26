@@ -66,7 +66,7 @@ Tern 宿主将窗口逻辑与原生块视图拆入两个独立 Luau VM，入口�
 
 ```mermaid
 flowchart LR
-    W["Window VM (window.luau · 50ms UI 预算)<br/>sync_client 轻量镜像 · 5 条命令 · 窗格/会话/Tab 交互"]
+    W["Window VM (window.luau · 50ms UI 预算)<br/>sync_client 轻量镜像 · 6 条命令 · 窗格/会话/Tab 交互"]
     RPC["cx.hosts:send (kind=sync_engine / board)<br/>+ tern.kv (KV_SYNC_STATE 单调 rev 快照)"]
     RT["tern-board://board 路由 (仅命令/会话/弹窗)"]
     H["Host VM (host.luau · 2000ms Worker 预算)<br/>sync_host 内存权威直写引擎 ⇄ 同 VM 直连 Board Block"]

@@ -438,7 +438,7 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 		branch = "fix/1",
 	})
 
-	-- 未关联任务的本地 omp Agent Pane（位于任意兄弟目录 Worktree）输出单个「新建任务」按钮
+	-- 未关联任务的本地 omp Agent Pane（位于任意兄弟目录 Worktree）依次输出「新建任务」「关联任务」两个按钮
 	local agent_segs = status.format_status_segments(
 		{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
 		both_by_pid,
@@ -448,11 +448,58 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 	)
 	assert(agent_segs ~= nil, "omp Agent Pane matching worktree cwd emits status segments")
 	if agent_segs then
-		equal(#agent_segs, 1, "unlinked omp Agent Pane emits 1 status segment")
-		equal(agent_segs[1].text, "新建任务", "segment text is 新建任务")
-		equal(agent_segs[1].icon, "plus", "segment icon is plus")
-		equal(agent_segs[1].command, "plugin.board.add-task", "segment command")
+		equal(#agent_segs, 2, "unlinked omp Agent Pane emits 2 status segments")
+		equal(agent_segs[1].text, "新建任务", "segment 1 text is 新建任务")
+		equal(agent_segs[1].icon, "plus", "segment 1 icon is plus")
+		equal(agent_segs[1].command, "plugin.board.add-task", "segment 1 command")
+		equal(agent_segs[2].text, "关联任务", "segment 2 text is 关联任务")
+		equal(agent_segs[2].icon, "link", "segment 2 icon is link")
+		equal(agent_segs[2].command, "plugin.board.link-task", "segment 2 command")
 	end
+	equal(
+		status.is_unlinked_agent_pane_command_available(
+			{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
+			both_by_pid,
+			omp_cache,
+			nil,
+			wt_idx
+		),
+		true,
+		"unlinked matching omp pane allows link-task"
+	)
+	equal(
+		status.is_unlinked_agent_pane_command_available(
+			{ pane = 501, kind = "agent", cwd = "/Users/test/Workspace/tern-board.feat-x", program = "/bin/zsh" },
+			both_by_pid,
+			omp_cache,
+			{ [501] = "A162" },
+			wt_idx
+		),
+		false,
+		"linked omp pane disallows link-task"
+	)
+	equal(
+		status.is_unlinked_agent_pane_command_available(
+			{ pane = 502, kind = "agent", cwd = "/Users/test/Workspace/tern-board", program = "codex" },
+			both_by_pid,
+			omp_cache,
+			nil,
+			wt_idx
+		),
+		false,
+		"non-omp agent pane disallows link-task"
+	)
+	equal(
+		status.is_unlinked_agent_pane_command_available(
+			{ pane = 501, host = "remote", kind = "agent", cwd = "/Users/test/Workspace/tern-board", program = "omp" },
+			both_by_pid,
+			omp_cache,
+			nil,
+			wt_idx
+		),
+		false,
+		"remote omp pane disallows link-task"
+	)
 
 	-- 已关联非 Done 任务的 omp Agent Pane 输出 3 个联动按钮
 	local linked_segs = status.format_status_segments(

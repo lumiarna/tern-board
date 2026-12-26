@@ -191,6 +191,7 @@ local function make_cmd_ports(sys: system.SystemGateway): cmd_ports.CmdPorts
 			project_card = command_env.project_card,
 			resolve_card_snapshot_by_id_async = command_env.resolve_card_snapshot_by_id_async,
 			collect_linked_session_ids = sync_client.collect_linked_session_ids,
+			list_linkable_tasks_async = sync_client.list_linkable_tasks,
 			mutate_card_async = sync_client.mutate_card,
 			complete_card_async = sync_client.complete_card,
 			create_card_async = sync_client.create_card,

@@ -7,6 +7,7 @@
 -- 4. 无 Host RPC（如纯内存 `lune` 单测）时自动回退到本地 `source_sync` 直通调用。
 
 local cmd_ports = require("../app/cmd_ports")
+local config = require("../domain/config")
 local const = require("../domain/const")
 local path_util = require("../domain/path_util")
 local scanner = require("../app/scanner")
@@ -701,6 +702,67 @@ function sync_client.create_card(
 		end
 		local ok_c, err_c, new_card, evicted = source_sync.create_card(proj, spec, cx)
 		on_done(ok_c, err_c, new_card, evicted, cx)
+	end
+end
+
+function sync_client.list_linkable_tasks(
+	proj: state.ProjectState,
+	base_cwd: string?,
+	cx: WindowCx?,
+	on_done: (res: cmd_ports.ListLinkableTasksResult, next_cx: WindowCx?) -> ()
+)
+	local dispatched = send_rpc(cx, "list_linkable_tasks", {
+		pid = proj.cfg.pid,
+		root = proj.cfg.root,
+		base_cwd = base_cwd,
+	}, function(answer, err, next_cx)
+		if err ~= nil or type(answer) ~= "table" or answer.ok ~= true then
+			on_done({
+				ok = false,
+				tasks = {},
+				has_scanned = proj.has_scanned == true,
+				can_scan = config.can_scan(proj.cfg),
+				scan_paths_error = proj.cfg.scan_paths_error,
+				config_error = proj.cfg.config_error,
+				err = err or (if type(answer) == "table" and answer.err then tostring(answer.err) else "list_linkable_tasks RPC failed"),
+			}, next_cx)
+			return
+		end
+		on_done({
+			ok = true,
+			tasks = if type(answer.tasks) == "table" then answer.tasks else {},
+			has_scanned = answer.has_scanned == true,
+			can_scan = answer.can_scan ~= false,
+			scan_paths_error = if type(answer.scan_paths_error) == "string" then answer.scan_paths_error else nil,
+			config_error = if type(answer.config_error) == "string" then answer.config_error else nil,
+			err = nil,
+		}, next_cx)
+	end)
+
+	if not dispatched then
+		if sync_client.is_host_engine_active(cx) then
+			on_done({
+				ok = false,
+				tasks = {},
+				has_scanned = proj.has_scanned == true,
+				can_scan = config.can_scan(proj.cfg),
+				scan_paths_error = proj.cfg.scan_paths_error,
+				config_error = proj.cfg.config_error,
+				err = HOST_RPC_UNAVAILABLE_ERR,
+			}, cx)
+			return
+		end
+		local can_scan = config.can_scan(proj.cfg)
+		local tasks = if can_scan then source_sync.list_linkable_tasks(proj, base_cwd) else {}
+		on_done({
+			ok = true,
+			tasks = tasks,
+			has_scanned = proj.has_scanned == true,
+			can_scan = can_scan,
+			scan_paths_error = proj.cfg.scan_paths_error,
+			config_error = proj.cfg.config_error,
+			err = nil,
+		}, cx)
 	end
 end
 

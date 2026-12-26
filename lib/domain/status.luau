@@ -513,6 +513,28 @@ function status.resolve_linked_agent_pane_context<P>(
 	return resolve_owner_and_lane_from_matches(matches, linked_task)
 end
 
+-- 命令面板 `available` 谓词：未关联任务命令（如 `Board: 关联任务`）仅在匹配已注册看板且未关联任务的本地 omp Agent 窗格出现；
+-- 与底部状态栏共享同一纯内存判定（< 4ms）。
+function status.is_unlinked_agent_pane_command_available<P>(
+	pane: PaneLike?,
+	projects_by_pid: { [string]: P },
+	omp_agent_panes: { [number]: boolean }?,
+	linked_task_by_pane: { [number]: string }?,
+	wt_index: worktree_index.WorktreeIndex?
+): boolean
+	if pane == nil or status.is_board_pane(pane) then
+		return false
+	end
+	if not status.is_omp_agent_pane(pane, omp_agent_panes) then
+		return false
+	end
+	local linked_task = if pane.pane ~= nil and linked_task_by_pane ~= nil then linked_task_by_pane[pane.pane] else nil
+	if linked_task ~= nil and linked_task ~= "" then
+		return false
+	end
+	return #status.match_projects_for_agent_cwd(pane.cwd, projects_by_pid, wt_index) > 0
+end
+
 -- 命令面板 `available` 谓词：任务级命令仅在已关联任务的 omp Agent 窗格出现；
 -- 当 `require_undone` 为 true 时，已完成（Done）任务隐藏该命令。
 function status.is_agent_pane_task_command_available<P>(
@@ -550,7 +572,10 @@ local function format_agent_pane_segments<P>(
 	end
 	local linked_task = if pane.pane ~= nil and linked_task_by_pane ~= nil then linked_task_by_pane[pane.pane] else nil
 	if linked_task == nil or linked_task == "" then
-		return { make_command_segment("新建任务", "plus", "add-task") }
+		return {
+			make_command_segment("新建任务", "plus", "add-task"),
+			make_command_segment("关联任务", "link", "link-task"),
+		}
 	end
 
 	-- 单趟复用 `matches`，避免在 4ms 状态栏热路径里重复 3 遍项目与 Worktree 匹配。

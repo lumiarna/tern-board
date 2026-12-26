@@ -404,6 +404,8 @@ local CARD_OP_HANDLERS: { [string]: CardOpHandler } = {
 			function(sid: string, stitle: string?, pick_cx: WindowCx, wt_branch: string?)
 				local work_cx = pick_cx or cx
 				sync_client.mutate_card(proj, id_key, {
+					advance_to_doing = true,
+					enforce_unique_session_id = true,
 					session_link_upsert = {
 						session_id = sid,
 						title = stitle,

@@ -1137,4 +1137,167 @@ test("R-20: orchestrator.start clones early_exits so clearing caller table does 
 	end
 end)
 
+test("dual-VM RPC list_linkable_tasks filters Done/Callout/other-repo tag_sessions, sorts via compare_cards, and mutate_card enforces advance_to_doing/Callout/unique-session/auto-tag", function()
+	local cfg_json = tern.json.encode({
+		sync = {
+			inbox_path = "TASKS.md",
+			scan_interval = "5m",
+		},
+		agent = {
+			cwd = ".",
+			tag_sessions = {
+				["#frontend"] = { session = "web", cwd = "/mock/web" },
+				["#backend"] = { session = "api", cwd = "/mock/api" },
+			},
+		},
+	})
+	local tasks_md = table.concat({
+		"- [ ] Backlog untagged high 📅 2026-12-28 ⏫ 🆔 1",
+		"- [<] Ready frontend urgent 📅 2026-12-25 #frontend 🆔 2",
+		"- [/] Doing backend task #backend 🆔 3",
+		"- [?] Review frontend multi-session #frontend 🆔 4",
+		"    💬 aaaaaaaa-1111-4111-8111-111111111111 Existing chat",
+		"- [x] Done frontend task ✅ 2026-12-20 #frontend 🆔 5",
+		"> - [ ] Callout frontend task #frontend 🆔 6",
+		"- [ ] Conflicting repo task #frontend #backend 🆔 7",
+	}, "\n") .. "\n"
+
+	local env = make_dual_vm_env(cfg_json, {
+		["/mock/proj/TASKS.md"] = tasks_md,
+	})
+
+	local ok_run, run_err = pcall(function()
+		local win_proj = make_window_mirror(env)
+
+		-- Host 扫描落内存快照
+		local scanned = false
+		env.run_in_window(function()
+			sync_client.sync_now(win_proj :: state.ProjectState, nil, function()
+				scanned = true
+			end)
+		end)
+		env.drain_timers(20)
+		assert(scanned, "initial dual-VM scan completed")
+
+		-- 1. 从 /mock/web 目录拉取候选任务：仅返回 2 (due 12-25)、1 (due 12-28)、4 (无 due)；排除 3(#backend)、5(Done)、6(Callout)、7(conflict)
+		local list_res: cmd_ports.ListLinkableTasksResult? = nil
+		env.run_in_window(function()
+			sync_client.list_linkable_tasks(win_proj :: state.ProjectState, "/mock/web", nil, function(res)
+				list_res = res
+			end)
+		end)
+		assert(list_res ~= nil and (list_res :: any).ok == true, "list_linkable_tasks RPC succeeded")
+		local tasks = (list_res :: cmd_ports.ListLinkableTasksResult).tasks
+		assert_eq((list_res :: cmd_ports.ListLinkableTasksResult).has_scanned, true, "has_scanned reported true")
+		assert_eq(#tasks, 3, "exact 3 eligible tasks for /mock/web")
+		assert_eq(tasks[1].id, "2", "1st sorted by compare_cards is earliest due (ID 2)")
+		assert_eq(tasks[2].id, "1", "2nd sorted by compare_cards is next due (ID 1)")
+		assert_eq(tasks[3].id, "4", "3rd sorted by compare_cards is no-due Review (ID 4)")
+		assert_eq(tasks[3].session_count, 1, "existing session_count reported")
+
+		-- 2. mutate_card 写入 ID 1（Backlog + 无仓标签）：推进至 Doing，自动补上 #frontend，写入 💬
+		local ok_m1, err_m1 = false, nil
+		local sid_new = "bbbbbbbb-2222-4222-8222-222222222222"
+		env.run_in_window(function()
+			sync_client.mutate_card(win_proj :: state.ProjectState, "1", {
+				advance_to_doing = true,
+				enforce_unique_session_id = true,
+				auto_tag_if_compatible = "frontend",
+				session_link_upsert = {
+					session_id = sid_new,
+					title = "Web feature chat",
+					worktree_branch = "feat/ui",
+				},
+			}, nil, function(ok, err)
+				ok_m1 = ok
+				err_m1 = err
+			end)
+		end)
+		assert(ok_m1, "mutate_card on Backlog task succeeded: " .. tostring(err_m1))
+		local disk_after_1 = env.files["/mock/proj/TASKS.md"]
+		assert(disk_after_1:find("- [/] Backlog untagged high", 1, true) ~= nil, "Backlog advanced to Doing")
+		assert(disk_after_1:find("#frontend", 1, true) ~= nil, "auto_tag #frontend added to ID 1")
+		assert(
+			disk_after_1:find("💬 " .. sid_new .. " 🌿 feat/ui Web feature chat", 1, true) ~= nil,
+			"session link with worktree branch written"
+		)
+
+		-- 3. 重复会话唯一绑定守卫：同一 sid_new 再次写入 ID 2 被 Host 拦截
+		local ok_dup, err_dup: string? = true, nil
+		env.run_in_window(function()
+			sync_client.mutate_card(win_proj :: state.ProjectState, "2", {
+				advance_to_doing = true,
+				enforce_unique_session_id = true,
+				session_link_upsert = { session_id = sid_new, title = "Dup" },
+			}, nil, function(ok, err)
+				ok_dup = ok
+				err_dup = err
+			end)
+		end)
+		assert_eq(ok_dup, false, "duplicate session_id blocked by enforce_unique_session_id")
+		assert(err_dup ~= nil and err_dup:find("1", 1, true) ~= nil, "error identifies owning task 1")
+
+		-- 4. Callout 写回守卫：尝试给 ID 6 写入 💬 被明确拦截，不静默丢弃
+		local ok_callout, err_callout: string? = true, nil
+		env.run_in_window(function()
+			sync_client.mutate_card(win_proj :: state.ProjectState, "6", {
+				advance_to_doing = true,
+				enforce_unique_session_id = true,
+				session_link_upsert = {
+					session_id = "cccccccc-3333-4333-8333-333333333333",
+					title = "Callout attempt",
+				},
+			}, nil, function(ok, err)
+				ok_callout = ok
+				err_callout = err
+			end)
+		end)
+		assert_eq(ok_callout, false, "Callout task rejects session_link_upsert")
+		assert(err_callout ~= nil and err_callout:find("Callout", 1, true) ~= nil, "Callout error message explicit")
+
+		-- 5. Done / Review 泳道不回退为 Doing；并发冲突标签跳过 auto_tag
+		local ok_done, err_done = false, nil
+		env.run_in_window(function()
+			sync_client.mutate_card(win_proj :: state.ProjectState, "5", {
+				advance_to_doing = true,
+				enforce_unique_session_id = true,
+				session_link_upsert = {
+					session_id = "dddddddd-4444-4444-8444-444444444444",
+					title = "Postmortem chat",
+				},
+			}, nil, function(ok, err)
+				ok_done = ok
+				err_done = err
+			end)
+		end)
+		assert(ok_done, "Done task accepts board-side session link without error: " .. tostring(err_done))
+		assert(
+			env.files["/mock/proj/TASKS.md"]:find("- [x] Done frontend task", 1, true) ~= nil,
+			"Done task stays Done under advance_to_doing"
+		)
+
+		local ok_conflict_tag = false
+		env.run_in_window(function()
+			sync_client.mutate_card(win_proj :: state.ProjectState, "3", {
+				advance_to_doing = true,
+				auto_tag_if_compatible = "frontend",
+				session_link_upsert = {
+					session_id = "eeeeeeee-5555-4555-8555-555555555555",
+					title = "Concurrent tag guard",
+				},
+			}, nil, function(ok)
+				ok_conflict_tag = ok
+			end)
+		end)
+		assert(ok_conflict_tag, "concurrent tag conflict still writes session link")
+		local line3 = env.files["/mock/proj/TASKS.md"]:match("- %[/] Doing backend task[^\n]*")
+		assert(line3 ~= nil and line3:find("#frontend", 1, true) == nil, "auto_tag_if_compatible skipped conflicting #frontend")
+	end)
+
+	env.cleanup()
+	if not ok_run then
+		error(run_err, 0)
+	end
+end)
+
 return cases

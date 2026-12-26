@@ -6,6 +6,7 @@
 -- 3. 建卡直写 `sync.inbox_path`（强制配置门禁 + FM-4 父目录校验）、原子完成收口（`🔁` + `🏁`）与直接删卡；
 -- 4. 聚合导出 `source_clean_done` 与 `source_conflicts` 门面。
 
+local config = require("../domain/config")
 local const = require("../domain/const")
 local id_allocator = require("../domain/id_allocator")
 local path_util = require("../domain/path_util")
@@ -113,11 +114,26 @@ export type ScanCommitResult = {
 	errors: { string },
 }
 
+export type LinkableTaskSummary = {
+	id_key: string,
+	id: string,
+	lane: string,
+	clean_title: string,
+	priority: string?,
+	due: string?,
+	scheduled: string?,
+	start_date: string?,
+	created: string?,
+	tags: { string },
+	session_count: number,
+}
+
 export type CardMutationPatch = {
 	clean_title: string?,
 	expected_clean_title: string?,
 	raw_text: string?,
 	lane: string?,
+	advance_to_doing: boolean?,
 	priority: (string | false)?,
 	expected_priority: (string | false)?,
 	created: (string | false)?,
@@ -131,9 +147,11 @@ export type CardMutationPatch = {
 	tags: { string }?,
 	tags_add: { string }?,
 	tags_remove: { string }?,
+	auto_tag_if_compatible: string?,
 	body: string?,
 	notes: string?,
 	expected_notes: string?,
+	enforce_unique_session_id: boolean?,
 	session_link_upsert: {
 		session_id: string,
 		title: string?,
@@ -783,6 +801,46 @@ end
 -- Channel 1: 直写外部源笔记（重读合并 + 字段级 CAS + 同/跨文件重复 ID 双检）
 -- ============================================================================
 
+local function resolve_effective_tags_add(
+	cfg: config.BoardConfig,
+	disk_tags: { string },
+	tags_add: { string }?,
+	auto_tag_if_compatible: string?
+): { string }?
+	local clean_auto = if type(auto_tag_if_compatible) == "string"
+		then text.clean_tag_name(auto_tag_if_compatible)
+		else nil
+	if clean_auto == nil then
+		return tags_add
+	end
+	local auto_lower = clean_auto:lower()
+	for _, t in ipairs(disk_tags) do
+		local ct = text.clean_tag_name(t)
+		if ct ~= nil and ct:lower() == auto_lower then
+			return tags_add
+		end
+	end
+	if cfg.tag_sessions ~= nil and next(cfg.tag_sessions) ~= nil then
+		local probe_tags: { string } = {}
+		for _, t in ipairs(disk_tags) do
+			table.insert(probe_tags, t)
+		end
+		table.insert(probe_tags, clean_auto)
+		local ts_res = config.resolve_card_tag_session(cfg, probe_tags)
+		if ts_res.status == "conflict" or ts_res.status == "invalid" then
+			return tags_add
+		end
+	end
+	local merged: { string } = {}
+	if tags_add ~= nil then
+		for _, t in ipairs(tags_add) do
+			table.insert(merged, t)
+		end
+	end
+	table.insert(merged, clean_auto)
+	return merged
+end
+
 local function apply_single_file_mutations(
 	proj: state.ProjectState,
 	cb: SourceSyncCallbacks,
@@ -852,7 +910,16 @@ local function apply_single_file_mutations(
 				end
 			end
 
-			if text_conflict ~= nil then
+			if
+				not skip_noop
+				and text_conflict == nil
+				and patch.session_link_upsert ~= nil
+				and patch.session_link_upsert.only_if_existing_untitled ~= true
+				and disk_task.has_callout == true
+			then
+				need_file_refresh = true
+				table.insert(errors, "引用/Callout 任务不支持缩进正文，无法关联会话")
+			elseif text_conflict ~= nil then
 				need_file_refresh = true
 				table.insert(conflict_ids, nk)
 				table.insert(errors, text_conflict)
@@ -861,12 +928,22 @@ local function apply_single_file_mutations(
 			else
 				local orig_id = disk_task.id or item.raw_id_key
 				local prev_lane = disk_task.lane :: string
-				local new_lane = if patch.lane and const.is_valid_lane(patch.lane) then patch.lane else prev_lane
+				local new_lane = if patch.lane and const.is_valid_lane(patch.lane)
+					then patch.lane
+					elseif patch.advance_to_doing == true and (prev_lane == "Backlog" or prev_lane == "Ready")
+						then "Doing"
+					else prev_lane
 				local base_raw = if patch.raw_text ~= nil then patch.raw_text else disk_task.raw_text
 				local created_patch: (string | false)? = patch.created
 				if created_patch == nil then
 					created_patch = task_properties.parse_created_from_text(base_raw) or disk_task.created
 				end
+				local effective_tags_add = resolve_effective_tags_add(
+					proj.cfg,
+					disk_task.tags,
+					patch.tags_add,
+					patch.auto_tag_if_compatible
+				)
 				local new_raw = task_sanitize.sanitize_task_line(base_raw, {
 					clean_title = patch.clean_title,
 					priority = patch.priority,
@@ -879,7 +956,7 @@ local function apply_single_file_mutations(
 					auto_start = patch.auto_start,
 					auto_start_time = patch.auto_start_time,
 					tags = patch.tags,
-					tags_add = patch.tags_add,
+					tags_add = effective_tags_add,
 					tags_remove = patch.tags_remove,
 					lane = new_lane,
 					today = cb.today(),
@@ -981,6 +1058,7 @@ function source_sync.batch_mutate_cards(
 	local file_order: { string } = {}
 
 	for _, nk in ipairs(dedup_order) do
+		local patch = dedup_patch[nk]
 		if proj.duplicate_keys[nk] == true then
 			table.insert(errors, "存在重复 Task ID '" .. dedup_raw[nk] .. "'，请先在看板点击「同步」修复冲突")
 		else
@@ -988,17 +1066,34 @@ function source_sync.batch_mutate_cards(
 			if st == nil or st.path == "" then
 				table.insert(errors, "未找到任务 '" .. dedup_raw[nk] .. "'")
 			else
-				local list = by_file[st.path]
-				if not list then
-					list = {}
-					by_file[st.path] = list
-					table.insert(file_order, st.path)
+				local duplicate_session_err: string? = nil
+				if patch.enforce_unique_session_id == true and patch.session_link_upsert ~= nil then
+					local sid_key = text.normalize_session_id(patch.session_link_upsert.session_id)
+					if sid_key ~= nil then
+						local excl, owners = source_sync.collect_linked_session_ids(proj, nil, nk)
+						if excl[sid_key] then
+							local owner = owners[sid_key]
+							duplicate_session_err = if owner and owner ~= ""
+								then ("该 Agent 会话已关联到任务 " .. owner)
+								else "该 Agent 会话已关联"
+						end
+					end
 				end
-				table.insert(list, {
-					norm_key = nk,
-					raw_id_key = dedup_raw[nk],
-					patch = dedup_patch[nk],
-				})
+				if duplicate_session_err ~= nil then
+					table.insert(errors, duplicate_session_err)
+				else
+					local list = by_file[st.path]
+					if not list then
+						list = {}
+						by_file[st.path] = list
+						table.insert(file_order, st.path)
+					end
+					table.insert(list, {
+						norm_key = nk,
+						raw_id_key = dedup_raw[nk],
+						patch = patch,
+					})
+				end
 			end
 		end
 	end
@@ -1637,6 +1732,61 @@ function source_sync.merge_cards(
 	}
 end
 
+
+-- 收集当前项目可被指定目录 Agent Pane 关联的未完成非 Callout 候选任务（纯内存遍历 `proj.src_map` 并按 `task_properties.compare_cards` 排序）
+function source_sync.list_linkable_tasks(
+	proj: state.ProjectState,
+	base_cwd: string?
+): { LinkableTaskSummary }
+	local out: { LinkableTaskSummary } = {}
+	local has_tag_sessions = proj.cfg.tag_sessions ~= nil and next(proj.cfg.tag_sessions) ~= nil
+	local norm_base: string? = nil
+	if type(base_cwd) == "string" and text.trim(base_cwd) ~= "" then
+		norm_base = path_util.strip_macos_private_prefix(path_util.normalize(base_cwd))
+	end
+
+	for id_key, st in pairs(proj.src_map) do
+		if st.lane ~= nil and st.lane ~= "Done" and st.has_callout ~= true then
+			local allowed = true
+			if has_tag_sessions then
+				local ts_res = config.resolve_card_tag_session(proj.cfg, st.tags)
+				if ts_res.status == "conflict" or ts_res.status == "invalid" then
+					allowed = false
+				elseif ts_res.status == "match" then
+					local target_cwd = if ts_res.target ~= nil and type(ts_res.target.cwd) == "string"
+						then path_util.strip_macos_private_prefix(path_util.normalize(ts_res.target.cwd))
+						else nil
+					if norm_base == nil or target_cwd == nil or not path_util.paths_equal(target_cwd, norm_base) then
+						allowed = false
+					end
+				end
+			end
+			if allowed then
+				local session_count = if st.body ~= "" then #task_body.extract_session_links(st.body) else 0
+				local tags_copy: { string } = {}
+				for _, t in ipairs(st.tags or {}) do
+					table.insert(tags_copy, t)
+				end
+				table.insert(out, {
+					id_key = id_key,
+					id = st.id or id_key:upper(),
+					lane = st.lane,
+					clean_title = st.clean_title,
+					priority = st.priority,
+					due = st.due,
+					scheduled = st.scheduled,
+					start_date = st.start_date,
+					created = st.created,
+					tags = tags_copy,
+					session_count = session_count,
+				})
+			end
+		end
+	end
+
+	table.sort(out, task_properties.compare_cards)
+	return out
+end
 
 -- 收集当前项目全部已绑定的 Agent Session ID（纯内存遍历 `proj.src_map`，零读盘）
 function source_sync.collect_linked_session_ids(

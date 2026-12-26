@@ -6486,4 +6486,399 @@ test("git_worktree metadata edges: relative gitdir, bare repo, detached HEAD, pr
 	pcall(tern.fs.remove, base)
 end)
 
+test("omp Agent Pane Link task: single/multi board, tag_sessions filtering & auto-tag, compare_cards order, lane advance, multi-session & FM-01..FM-08", function()
+	local tmp_base = "/tmp/tern-board-omp-agent-link-test"
+	local tmp_home = tmp_base .. "/home"
+	local tmp_notes = tmp_home .. "/Notes"
+	local tmp_second = tmp_home .. "/SecondBoard"
+	local tmp_api = tmp_home .. "/api-service"
+	local tmp_web = tmp_home .. "/web-app"
+	local tmp_data = tmp_base .. "/data"
+	pcall(tern.fs.remove, tmp_base)
+	pcall(tern.fs.mkdir, tmp_base)
+	pcall(tern.fs.mkdir, tmp_home)
+	pcall(tern.fs.mkdir, tmp_notes)
+	pcall(tern.fs.mkdir, tmp_second)
+	pcall(tern.fs.mkdir, tmp_api)
+	pcall(tern.fs.mkdir, tmp_web)
+	pcall(tern.fs.mkdir, tmp_data)
+
+	local sid_1 = "66666666-aaaa-4bbb-8ccc-666666666661"
+	local sid_2 = "66666666-aaaa-4bbb-8ccc-666666666662"
+	local sid_3 = "66666666-aaaa-4bbb-8ccc-666666666663"
+	local sid_existing = "66666666-aaaa-4bbb-8ccc-666666666600"
+
+	local tmp_api_wt = tmp_base .. "/api-service.feat-link"
+	seed_git_worktree(tmp_api, tmp_api_wt, "feat-link", "feat/link")
+	local enc_api_wt = omp.encode_cwd(tmp_api_wt, tmp_home)
+	local sess_dir = tmp_home .. "/.omp/agent/sessions/" .. enc_api_wt
+	pcall(tern.fs.mkdir, tmp_home .. "/.omp")
+	pcall(tern.fs.mkdir, tmp_home .. "/.omp/agent")
+	pcall(tern.fs.mkdir, tmp_home .. "/.omp/agent/sessions")
+	pcall(tern.fs.mkdir, sess_dir)
+
+	local sess_file_1 = sess_dir .. "/2026-12-26T10-00-00-000Z_" .. sid_1 .. ".jsonl"
+	local sess_file_2 = sess_dir .. "/2026-12-26T10-05-00-000Z_" .. sid_2 .. ".jsonl"
+	local sess_file_3 = sess_dir .. "/2026-12-26T10-10-00-000Z_" .. sid_3 .. ".jsonl"
+	tern.fs.write(sess_file_1, '{"type":"title","v":1,"title":"Implement link API"}\n')
+	tern.fs.write(sess_file_2, '{"type":"title","v":1,"title":"Review follow-up"}\n')
+	tern.fs.write(sess_file_3, '{"type":"title","v":1,"title":"Second board session"}\n')
+
+	local prev_home = command_env.cached_home
+	local prev_projects_pid = state.projects_by_pid
+	local prev_projects_root = state.projects_by_root
+	local prev_omp_panes = command_env.panes.omp_agent_panes
+	local prev_live_panes = command_env.panes.live_panes
+	local prev_pane_session_ids = command_env.panes.pane_session_ids
+	local prev_linked_task_by_pane = command_env.panes.linked_task_by_pane
+	local prev_hooks = command_env.get_hooks()
+
+	command_env.cached_home = tmp_home
+	state.projects_by_pid = {}
+	state.projects_by_root = {}
+	command_env.panes.omp_agent_panes = {}
+	command_env.panes.live_panes = {}
+	command_env.panes.pane_session_ids = {}
+	command_env.panes.linked_task_by_pane = {}
+
+	local notes_inbox = tmp_notes .. "/inbox.md"
+	tern.fs.write(
+		notes_inbox,
+		table.concat({
+			"- [ ] Backlog untagged API task 📅 2026-12-28 ⏫ 🆔 10",
+			"    Existing note line",
+			"    💬 " .. sid_existing .. " Previous session",
+			"- [<] Ready API urgent 📅 2026-12-25 #api 🆔 11",
+			"- [?] Review API task #API 🆔 12",
+			"- [/] Web repo task #web 🆔 13",
+			"- [x] Done API task ✅ 2026-12-20 #API 🆔 14",
+			"> - [ ] Callout API task #API 🆔 15",
+		}, "\n") .. "\n"
+	)
+
+	local notes_cfg: config.BoardConfig = {
+		root = tmp_notes,
+		pid = "notes-linktest1",
+		name = "Notes",
+		scan_paths = { tmp_notes },
+		inbox_path = notes_inbox,
+		scan_interval_ms = 60000,
+		agent_cwd = tmp_notes,
+		tag_sessions = {
+			["api"] = { session = "api-service", cwd = tmp_api },
+			["web"] = { session = "web-app", cwd = tmp_web },
+		},
+		tag_labels = {
+			["api"] = "#API",
+			["web"] = "#web",
+		},
+	}
+	local notes_proj = state.new_project_state(notes_cfg, tmp_data)
+	for _, st in ipairs(task_writeback.parse_source_tasks(tern.fs.read(notes_inbox), notes_inbox, nil, nil)) do
+		if st.id_key then
+			notes_proj.src_map[st.id_key] = st
+		end
+	end
+	notes_proj.has_scanned = true
+	state.register_project(notes_proj)
+
+	local registered: { [string]: any } = {}
+	commands.register(function(def: any)
+		registered[def.id] = def
+	end)
+	assert(registered["link-task"] ~= nil, "link-task command registered")
+
+	local toasts: { { kind: string, title: string, detail: string? } } = {}
+	local focused_pane: any = {
+		pane = 8901,
+		kind = "agent",
+		cwd = tmp_api_wt,
+		program = "/bin/zsh",
+	}
+	local agent_blocks: { any } = {
+		{ pane = 8901, command = "omp", cwd = focused_pane.cwd, state = "idle" },
+	}
+	local inspect_stdout = ""
+	local inspect_status = 0
+	local pick_calls: { { opts: any, items: { any } } } = {}
+	local pick_selector: ((items: { any }, opts: any) -> any)? = nil
+	local focused_calls: { number } = {}
+	local published_states = 0
+
+	local function make_cx(): any
+		local cx_obj: any = {}
+		cx_obj.toast = function(_self: any, kind: string, title: string, detail: string?)
+			table.insert(toasts, { kind = kind, title = title, detail = detail })
+		end
+		cx_obj.agents = {
+			list = function()
+				return agent_blocks
+			end,
+		}
+		cx_obj.session = {
+			focused = function()
+				return if focused_pane then focused_pane.pane else nil
+			end,
+			pane = function(_self: any, p: number)
+				if focused_pane and focused_pane.pane == p then
+					return focused_pane
+				end
+				return nil
+			end,
+			panes = function()
+				return if focused_pane then { focused_pane } else {}
+			end,
+			tabs = function()
+				return {}
+			end,
+			surface = function()
+				return nil
+			end,
+		}
+		cx_obj.layout = {
+			focus = function(_self: any, p: number)
+				table.insert(focused_calls, p)
+			end,
+		}
+		cx_obj.pick = function(_self: any, opts: any)
+			table.insert(pick_calls, { opts = opts, items = opts.items or {} })
+			local chosen = if pick_selector then pick_selector(opts.items or {}, opts) else nil
+			return {
+				next = function(_p: any, cb: any)
+					cb(chosen, nil, cx_obj)
+				end,
+			}
+		end
+		return cx_obj
+	end
+
+	command_env.set_hooks({
+		register_or_refresh_project = function(root: string)
+			return state.projects_by_root[path_util.normalize(root)], nil
+		end,
+		resolve_active_project = function()
+			return notes_proj
+		end,
+		run_project_scan = function() end,
+		publish_agent_states = function()
+			published_states += 1
+		end,
+		draft_manager = {
+			snapshot_candidate_dirs = function()
+				return {}
+			end,
+			register_draft = function() end,
+		} :: any,
+		process_run = function(argv: { string }, _opts: any, cb: any)
+			if argv[2] == "inspect" then
+				cb({ status = inspect_status, stdout = inspect_stdout, stderr = "", timed_out = false }, make_cx())
+				return
+			end
+			cb({ status = 1, stdout = "", stderr = "", timed_out = false }, make_cx())
+		end,
+		timer = function(_ms: number, fn: (any) -> ())
+			fn(nil)
+		end,
+	})
+
+	local ok_run, run_err = pcall(function()
+		-- 1. FM-01: 未落盘会话文件 -> 弹 info Toast 且不打开任务选择器
+		inspect_stdout = tern.json.encode({ panes = { { pane = 8901, omp_session_file = tern.json.null } } })
+		toasts = {}
+		pick_calls = {}
+		registered["link-task"].run(make_cx())
+		equal(#pick_calls, 0, "FM-01: task picker not opened without session file")
+		equal(toasts[#toasts].kind, "info", "FM-01: info toast shown")
+
+		-- 2. 主路径：单命中 Notes（经 worktree + tag_sessions）、按 compare_cards 平铺排序、过滤 #web/Done/Callout、选中 Backlog 10 -> 推进 Doing + 自动补 #API + 保留原备注与原 💬 + 绑定运行时
+		inspect_stdout = tern.json.encode({ panes = { { pane = 8901, omp_session_file = sess_file_1 } } })
+		toasts = {}
+		pick_calls = {}
+		focused_calls = {}
+		published_states = 0
+		pick_selector = function(items: { any })
+			for _, it in ipairs(items) do
+				if it.task and it.task.id == "10" then
+					return it
+				end
+			end
+			return nil
+		end
+		registered["link-task"].run(make_cx())
+
+		equal(#pick_calls, 1, "single board opens task picker directly")
+		local shown_items = pick_calls[1].items
+		equal(#shown_items, 3, "only 3 eligible tasks shown (11, 10, 12); #web 13, Done 14, Callout 15 excluded")
+		equal(shown_items[1].task.id, "11", "compare_cards order #1: due 2026-12-25 (ID 11)")
+		equal(shown_items[2].task.id, "10", "compare_cards order #2: due 2026-12-28 (ID 10)")
+		equal(shown_items[3].task.id, "12", "compare_cards order #3: no due Review (ID 12)")
+		equal(shown_items[2].label, "[10] Backlog untagged API task", "picker label format [ID] Title")
+		assert(shown_items[2].detail:find("Backlog", 1, true) ~= nil, "picker detail includes lane")
+		assert(shown_items[2].detail:find("💬 1", 1, true) ~= nil, "picker detail includes existing session count")
+
+		equal(#focused_calls, 0, "focus stays on current Agent Pane")
+		equal(command_env.panes.live_panes[sid_1:lower()], 8901, "live_panes bound to pane 8901")
+		equal(command_env.panes.linked_task_by_pane[8901], "10", "linked_task_by_pane bound to task 10")
+		assert(published_states >= 1, "publish_agent_states triggered")
+		equal(toasts[#toasts].kind, "success", "success toast shown")
+
+		local disk_1 = tern.fs.read(notes_inbox)
+		assert(disk_1:find("- [/] Backlog untagged API task", 1, true) ~= nil, "Backlog task 10 advanced to Doing")
+		assert(disk_1:find("#API", 1, true) ~= nil, "task 10 auto-tagged with #API")
+		assert(disk_1:find("Existing note line", 1, true) ~= nil, "existing notes preserved")
+		assert(disk_1:find("💬 " .. sid_existing .. " Previous session", 1, true) ~= nil, "existing 💬 preserved")
+		assert(
+			disk_1:find("💬 " .. sid_1 .. " 🌿 feat/link Implement link API", 1, true) ~= nil,
+			"new 💬 with 🌿 branch and session title appended"
+		)
+
+		-- 3. FM-02: 同一已关联会话再次触发 -> 修复绑定并弹 error Toast，不弹任务选择器
+		command_env.panes:set_pane_linked_task(8901, nil)
+		toasts = {}
+		pick_calls = {}
+		registered["link-task"].run(make_cx())
+		equal(#pick_calls, 0, "FM-02: already-linked session blocked before task picker")
+		equal(toasts[#toasts].kind, "error", "FM-02: error toast emitted")
+		equal(command_env.panes.linked_task_by_pane[8901], "10", "FM-02: pane linked task resynced to 10")
+
+		-- 4. 选中 Review 任务 12（已带 #API）：保持 Review 泳道不变、不重复写 #API
+		command_env.panes:unbind_agent_pane_by_pane(8901)
+		inspect_stdout = tern.json.encode({ panes = { { pane = 8901, omp_session_file = sess_file_2 } } })
+		toasts = {}
+		pick_calls = {}
+		pick_selector = function(items: { any })
+			for _, it in ipairs(items) do
+				if it.task and it.task.id == "12" then
+					return it
+				end
+			end
+			return nil
+		end
+		registered["link-task"].run(make_cx())
+		local disk_2 = tern.fs.read(notes_inbox)
+		local line12 = disk_2:match("- %[%?%] Review API task[^\n]*")
+		assert(line12 ~= nil, "Review task 12 stays in Review lane")
+		local _, api_count = line12:gsub("#[Aa][Pp][Ii]", "")
+		equal(api_count, 1, "existing #API tag not duplicated")
+		assert(
+			disk_2:find("💬 " .. sid_2 .. " 🌿 feat/link Review follow-up", 1, true) ~= nil,
+			"session 2 linked to task 12"
+		)
+
+		-- 5. FM-06: Esc 取消任务选择器 -> 静默退出不修改文件
+		command_env.panes:unbind_agent_pane_by_pane(8901)
+		inspect_stdout = tern.json.encode({ panes = { { pane = 8901, omp_session_file = sess_file_3 } } })
+		toasts = {}
+		pick_calls = {}
+		pick_selector = function()
+			return nil
+		end
+		registered["link-task"].run(make_cx())
+		equal(#pick_calls, 1, "task picker opened before cancel")
+		equal(#toasts, 0, "FM-06: cancel is silent")
+		equal(command_env.panes.linked_task_by_pane[8901], nil, "FM-06: pane stays unlinked")
+
+		-- 6. 多看板命中 + FM-05 空候选（未扫描 vs 已扫描无未完成任务）
+		local sec_inbox = tmp_second .. "/inbox.md"
+		tern.fs.write(sec_inbox, "- [x] Already done ✅ 2026-12-20 🆔 20\n")
+		local sec_cfg: config.BoardConfig = {
+			root = tmp_second,
+			pid = "sec-linktest2",
+			name = "SecondBoard",
+			scan_paths = { tmp_second },
+			inbox_path = sec_inbox,
+			scan_interval_ms = 60000,
+			agent_cwd = tmp_api,
+		}
+		local sec_proj = state.new_project_state(sec_cfg, tmp_data)
+		sec_proj.has_scanned = false
+		state.register_project(sec_proj)
+
+		-- 6a. 选中未扫描空板 SecondBoard -> 提示「看板尚未完成扫描」，不弹任务选择器
+		toasts = {}
+		pick_calls = {}
+		pick_selector = function(items: { any }, opts: any)
+			if opts.placeholder == "选择目标看板" then
+				for _, it in ipairs(items) do
+					if it.label == "SecondBoard" then
+						return it
+					end
+				end
+			end
+			return nil
+		end
+		registered["link-task"].run(make_cx())
+		equal(#pick_calls, 1, "only board picker shown; empty task picker not opened")
+		equal(toasts[#toasts].title, "看板尚未完成扫描", "FM-05: unscanned empty board emits wait-scan toast")
+
+		-- 6b. SecondBoard 扫描完成但仅含 Done 任务 -> 提示「无可关联的未完成任务」
+		sec_proj.has_scanned = true
+		for _, st in ipairs(task_writeback.parse_source_tasks(tern.fs.read(sec_inbox), sec_inbox, nil, nil)) do
+			if st.id_key then
+				sec_proj.src_map[st.id_key] = st
+			end
+		end
+		toasts = {}
+		pick_calls = {}
+		registered["link-task"].run(make_cx())
+		equal(#pick_calls, 1, "only board picker shown when all tasks Done")
+		equal(toasts[#toasts].title, "无可关联的未完成任务", "FM-05: scanned empty-eligible board emits info toast")
+
+		-- 7. FM-07: 目标任务被并发标记重复 ID 导致写回失败 -> 弹 error Toast 且绝不绑定 pane_registry
+		command_env.panes:unbind_agent_pane_by_pane(8901)
+		notes_proj.duplicate_keys["11"] = true
+		toasts = {}
+		pick_calls = {}
+		pick_selector = function(items: { any }, opts: any)
+			if opts.placeholder == "选择目标看板" then
+				for _, it in ipairs(items) do
+					if it.label == "Notes" then
+						return it
+					end
+				end
+			end
+			for _, it in ipairs(items) do
+				if it.task and it.task.id == "11" then
+					return it
+				end
+			end
+			return nil
+		end
+		registered["link-task"].run(make_cx())
+		equal(toasts[#toasts].kind, "error", "FM-07: duplicate Task ID blocks link-task writeback")
+		equal(command_env.panes.linked_task_by_pane[8901], nil, "FM-07: failed writeback does NOT bind pane_registry")
+		equal(command_env.panes.live_panes[sid_3:lower()], nil, "FM-07: failed writeback does NOT register live_panes")
+		notes_proj.duplicate_keys["11"] = nil
+
+		-- 8. FM-04: 远程 SSH 窗格、非 omp 窗格与非 agent 终端窗格触发 -> 弹 info Toast 中止
+		focused_pane = { pane = 8902, host = "remote-box", kind = "agent", cwd = tmp_api_wt, program = "omp" }
+		toasts = {}
+		pick_calls = {}
+		registered["link-task"].run(make_cx())
+		equal(#pick_calls, 0, "FM-04: remote SSH agent pane aborted")
+		equal(toasts[#toasts].kind, "info", "FM-04: remote SSH pane emits info toast")
+
+		focused_pane = { pane = 8903, kind = "terminal", cwd = tmp_api_wt, program = "/bin/zsh" }
+		toasts = {}
+		pick_calls = {}
+		registered["link-task"].run(make_cx())
+		equal(#pick_calls, 0, "FM-04: plain terminal pane aborted")
+		equal(toasts[#toasts].kind, "info", "FM-04: plain terminal pane emits info toast")
+	end)
+
+	command_env.cached_home = prev_home
+	state.projects_by_pid = prev_projects_pid
+	state.projects_by_root = prev_projects_root
+	command_env.panes.omp_agent_panes = prev_omp_panes
+	command_env.panes.live_panes = prev_live_panes
+	command_env.panes.pane_session_ids = prev_pane_session_ids
+	command_env.panes.linked_task_by_pane = prev_linked_task_by_pane
+	command_env.set_hooks(prev_hooks)
+	pcall(tern.fs.remove, tmp_base)
+
+	if not ok_run then
+		error(run_err, 0)
+	end
+end)
+
 return cases

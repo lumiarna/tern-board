@@ -75,6 +75,30 @@ export type OmpSessionInfo = {
 	worktree_branch: string?,
 }
 
+export type LinkableTaskSummary = {
+	id_key: string,
+	id: string,
+	lane: string,
+	clean_title: string,
+	priority: string?,
+	due: string?,
+	scheduled: string?,
+	start_date: string?,
+	created: string?,
+	tags: { string },
+	session_count: number,
+}
+
+export type ListLinkableTasksResult = {
+	ok: boolean,
+	tasks: { LinkableTaskSummary },
+	has_scanned: boolean,
+	can_scan: boolean,
+	scan_paths_error: string?,
+	config_error: string?,
+	err: string?,
+}
+
 export type ProcessRunFn = (
 	argv: { string },
 	opts: { cwd: string?, env: { [string]: string }?, timeout_ms: number? }?,
@@ -418,6 +442,12 @@ export type HostPort = {
 		extra_links: { { session_id: string } }?,
 		exclude_id_key: string?
 	) -> ({ [string]: boolean }, { [string]: string }),
+	list_linkable_tasks_async: (
+		proj: state.ProjectState,
+		base_cwd: string?,
+		cx: WindowCx?,
+		on_done: (res: ListLinkableTasksResult, next_cx: WindowCx?) -> ()
+	) -> (),
 	mutate_card_async: (
 		proj: state.ProjectState,
 		id_key: string,

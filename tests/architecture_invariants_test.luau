@@ -3,7 +3,7 @@
 -- 1. `window.luau` / `host.luau` ≤ 120 行、全部模块 `--!strict`、iOS 提前返回、按拓扑分片加载全部 `lib/` 模块
 -- 2. 严格无环依赖图 + 现行 `MODULE_LAYERS`（Layer N 严禁依赖 Layer > N）+ 拓扑加载顺序一致
 -- 3. COLA 零容忍分层依赖门禁（`COLA_TARGET_LAYERS`）与全量 `domain`/`app` 无条件零全局 `tern` 守卫
--- 4. `commands.register()` 按精确顺序注册 5 条 Palette 命令且按上下文控制任务命令可用性
+-- 4. `commands.register()` 按精确顺序注册 6 条 Palette 命令且按上下文控制任务命令可用性
 -- 5. Shift Left 架构门禁（Infra Host 负向边界、ARCHITECTURE.md 端口符号一致性、cmd_ports 零死字段）与 SM07 / 调度公平性回归用例
 
 local process = require("@lune/process")
@@ -1089,17 +1089,18 @@ test("Shift Left Gate C: cmd_ports.luau FsPort/AgentPort/WorktreePort/HostPort h
 	end
 end)
 
-test("commands.register registers exact 5 Palette commands with context-gated task commands", function()
+test("commands.register registers exact 6 Palette commands with context-gated task commands", function()
 	local registered_ids: { string } = {}
 	local registered_by_id: { [string]: any } = {}
 	commands.register(function(def: any)
 		table.insert(registered_ids, def.id)
 		registered_by_id[def.id] = def
 	end)
-	equal(#registered_ids, 5, "exactly 5 palette commands registered")
+	equal(#registered_ids, 6, "exactly 6 palette commands registered")
 	local expected_order = {
 		"open",
 		"add-task",
+		"link-task",
 		"edit-task",
 		"start-worktree",
 		"complete-task",
@@ -1112,6 +1113,9 @@ test("commands.register registers exact 5 Palette commands with context-gated ta
 	equal(registered_by_id["add-task"].title, "Board: 新建任务", "add-task title")
 	equal(registered_by_id["add-task"].icon, "plus", "add-task icon")
 	equal(registered_by_id["add-task"].available, nil, "add-task is always available")
+	equal(registered_by_id["link-task"].title, "Board: 关联任务", "link-task title")
+	equal(registered_by_id["link-task"].icon, "link", "link-task icon")
+	assert(type(registered_by_id["link-task"].available) == "function", "link-task declares available predicate")
 	equal(registered_by_id["complete-task"].title, "Board: 完成任务", "complete-task title")
 	equal(registered_by_id["complete-task"].icon, "check", "complete-task icon")
 	assert(type(registered_by_id["edit-task"].available) == "function", "edit-task declares available predicate")
@@ -1182,32 +1186,43 @@ test("commands.register registers exact 5 Palette commands with context-gated ta
 		},
 	}
 
-	-- 1) 普通终端窗格：三者均不可用
+	-- 1) 普通终端窗格：四条上下文命令均不可用
+	equal(registered_by_id["link-task"].available(avail_cx), false, "terminal pane hides link-task")
 	equal(registered_by_id["edit-task"].available(avail_cx), false, "terminal pane hides edit-task")
 	equal(registered_by_id["start-worktree"].available(avail_cx), false, "terminal pane hides start-worktree")
 	equal(registered_by_id["complete-task"].available(avail_cx), false, "terminal pane hides complete-task")
 
-	-- 2) 看板窗格：三者均不可用
+	-- 2) 看板窗格：四条上下文命令均不可用
 	current_pane = { pane = 302, kind = "block", block = const.BOARD_BLOCK_KIND, cwd = "/tmp/avail-proj" }
+	equal(registered_by_id["link-task"].available(avail_cx), false, "board pane hides link-task")
 	equal(registered_by_id["edit-task"].available(avail_cx), false, "board pane hides edit-task")
 	equal(registered_by_id["start-worktree"].available(avail_cx), false, "board pane hides start-worktree")
 	equal(registered_by_id["complete-task"].available(avail_cx), false, "board pane hides complete-task")
 
-	-- 3) 未关联任务的 omp 窗格：三者均不可用
+	-- 2b) 远程 SSH omp 窗格与未匹配目录 omp 窗格：link-task 不可用
+	current_pane = { pane = 304, host = "devbox", kind = "agent", cwd = "/tmp/avail-proj", program = "omp" }
+	equal(registered_by_id["link-task"].available(avail_cx), false, "remote omp pane hides link-task")
+	current_pane = { pane = 305, kind = "agent", cwd = "/tmp/other-proj", program = "omp" }
+	equal(registered_by_id["link-task"].available(avail_cx), false, "unmatched cwd omp pane hides link-task")
+
+	-- 3) 未关联任务的本地匹配 omp 窗格：仅 link-task 可用，已关联三者不可用
 	current_pane = { pane = 303, kind = "agent", cwd = "/tmp/avail-proj", program = "omp" }
 	command_env.panes.omp_agent_panes[303] = true
+	equal(registered_by_id["link-task"].available(avail_cx), true, "unlinked matching omp pane shows link-task")
 	equal(registered_by_id["edit-task"].available(avail_cx), false, "unlinked omp pane hides edit-task")
 	equal(registered_by_id["start-worktree"].available(avail_cx), false, "unlinked omp pane hides start-worktree")
 	equal(registered_by_id["complete-task"].available(avail_cx), false, "unlinked omp pane hides complete-task")
 
-	-- 4) 已关联未完成任务的 omp 窗格：三者均可用
+	-- 4) 已关联未完成任务的 omp 窗格：link-task 隐藏，已关联三者均可用
 	command_env.panes:set_pane_linked_task(303, "A1")
+	equal(registered_by_id["link-task"].available(avail_cx), false, "linked undone omp pane hides link-task")
 	equal(registered_by_id["edit-task"].available(avail_cx), true, "linked undone omp pane shows edit-task")
 	equal(registered_by_id["start-worktree"].available(avail_cx), true, "linked undone omp pane shows start-worktree")
 	equal(registered_by_id["complete-task"].available(avail_cx), true, "linked undone omp pane shows complete-task")
 
-	-- 5) 已关联 Done 任务的 omp 窗格：仅 edit-task 可用，start-worktree / complete-task 隐藏
+	-- 5) 已关联 Done 任务的 omp 窗格：仅 edit-task 可用，link-task / start-worktree / complete-task 隐藏
 	command_env.panes:set_pane_linked_task(303, "A2")
+	equal(registered_by_id["link-task"].available(avail_cx), false, "linked done omp pane hides link-task")
 	equal(registered_by_id["edit-task"].available(avail_cx), true, "linked done omp pane still shows edit-task")
 	equal(registered_by_id["start-worktree"].available(avail_cx), false, "linked done omp pane hides start-worktree")
 	equal(registered_by_id["complete-task"].available(avail_cx), false, "linked done omp pane hides complete-task")
