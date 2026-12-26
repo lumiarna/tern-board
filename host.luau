@@ -1,5 +1,5 @@
 --!strict
--- Layer 0: Host 侧原生 `[[blocks]]`（`board.main` 看板）与直写同步引擎单写者组合根（≤ 120 行）。
+-- Layer 0: Host 侧原生 `[[blocks]]`（`mdboard.main` 看板）与直写同步引擎单写者组合根（≤ 120 行）。
 
 local board_host = require("./lib/adapter/board_host")
 local const = require("./lib/domain/const")

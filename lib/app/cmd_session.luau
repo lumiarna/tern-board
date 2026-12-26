@@ -196,7 +196,7 @@ function cmd_session.prompt_title_and_create_card(
 				work_cx:toast(
 					"error",
 					"未配置 sync.inbox_path",
-					proj.cfg.inbox_path_error or "请在 .tern/board.json 中设置合法的 sync.inbox_path（.md 文件路径）。"
+					proj.cfg.inbox_path_error or "请在 .tern/mdboard.json 中设置合法的 sync.inbox_path（.md 文件路径）。"
 				)
 				return
 			end
@@ -516,7 +516,7 @@ function cmd_session.inspect_omp_pane_and_link_task(
 						cur_cx:toast(
 							"error",
 							"未配置有效的扫描源",
-							res.scan_paths_error or res.config_error or "请在 .tern/board.json 中配置 sync.inbox_path（或 sync.scan_paths）。"
+							res.scan_paths_error or res.config_error or "请在 .tern/mdboard.json 中配置 sync.inbox_path（或 sync.scan_paths）。"
 						)
 						return
 					end
@@ -602,7 +602,7 @@ function cmd_session.run_add_task_for_project(cx: WindowCx, proj: state.ProjectS
 		cx:toast(
 			"error",
 			"未配置 sync.inbox_path",
-			proj.cfg.inbox_path_error or "请在 .tern/board.json 中设置合法的 sync.inbox_path（.md 文件路径）。"
+			proj.cfg.inbox_path_error or "请在 .tern/mdboard.json 中设置合法的 sync.inbox_path（.md 文件路径）。"
 		)
 		return
 	end

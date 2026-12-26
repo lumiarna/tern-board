@@ -16,9 +16,9 @@ local sync_client = require("./sync_client")
 
 local commands = {}
 
--- 合并打开「看板」（board.main Block）：
+-- 合并打开「看板」（mdboard.main Block）：
 -- - 已配置项目：打开看板并按需触发外部 Markdown 扫描；
--- - 尚未创建 `.tern/board.json` 或配置缺失（FM-1）：依然打开看板 Block，呈现结构化配置指引空态，绝不静默创建空 `{}` 或 `TASKS.md`。
+-- - 尚未创建 `.tern/mdboard.json` 或配置缺失（FM-1）：依然打开看板 Block，呈现结构化配置指引空态，绝不静默创建空 `{}` 或 `TASKS.md`。
 local function run_open_board(cx: WindowCx)
 	local host = cmd_ports.host()
 	local hooks = host.get_hooks()
@@ -296,7 +296,7 @@ function commands.run_scan_for_project(cx: WindowCx, proj: state.ProjectState)
 		cx:toast(
 			"error",
 			"未配置有效的扫描源",
-			proj.cfg.scan_paths_error or proj.cfg.config_error or "请在 .tern/board.json 中配置 sync.inbox_path（或 sync.scan_paths）。"
+			proj.cfg.scan_paths_error or proj.cfg.config_error or "请在 .tern/mdboard.json 中配置 sync.inbox_path（或 sync.scan_paths）。"
 		)
 		return
 	end
@@ -377,28 +377,28 @@ function commands.register(custom_cmd_fn: ((CommandDef) -> ())?)
 	local available_linked_agent_pane = make_agent_pane_task_available(false)
 	local available_undone_agent_pane = make_agent_pane_task_available(true)
 
-	-- 1. Board: 打开看板
+	-- 1. MD Board: 打开看板
 	register_cmd({
 		id = "open",
-		title = "Board: 打开看板",
+		title = "MD Board: 打开看板",
 		icon = "columns",
 		run = run_open_board,
 	})
 
-	-- 2. Board: 新建任务
+	-- 2. MD Board: 新建任务
 	register_cmd({
 		id = "add-task",
-		title = "Board: 新建任务",
+		title = "MD Board: 新建任务",
 		icon = "plus",
 		run = function(cx: WindowCx)
 			cmd_session.run_add_task(cx)
 		end,
 	})
 
-	-- 3. Board: 关联任务（仅在未关联任务的 omp 窗格露出；状态栏同源依赖）
+	-- 3. MD Board: 关联任务（仅在未关联任务的 omp 窗格露出；状态栏同源依赖）
 	register_cmd({
 		id = "link-task",
-		title = "Board: 关联任务",
+		title = "MD Board: 关联任务",
 		icon = "link",
 		available = available_unlinked_agent_pane,
 		run = function(cx: WindowCx)
@@ -406,28 +406,28 @@ function commands.register(custom_cmd_fn: ((CommandDef) -> ())?)
 		end,
 	})
 
-	-- 4. Board: 编辑任务（仅在已关联任务的 omp 窗格露出；状态栏同源依赖）
+	-- 4. MD Board: 编辑任务（仅在已关联任务的 omp 窗格露出；状态栏同源依赖）
 	register_cmd({
 		id = "edit-task",
-		title = "Board: 编辑任务",
+		title = "MD Board: 编辑任务",
 		icon = "edit",
 		available = available_linked_agent_pane,
 		run = run_edit_task,
 	})
 
-	-- 5. Board: 新建 Worktree（仅在已关联未完成任务的 omp 窗格露出；状态栏同源依赖）
+	-- 5. MD Board: 新建 Worktree（仅在已关联未完成任务的 omp 窗格露出；状态栏同源依赖）
 	register_cmd({
 		id = "start-worktree",
-		title = "Board: 新建 Worktree",
+		title = "MD Board: 新建 Worktree",
 		icon = "git-branch",
 		available = available_undone_agent_pane,
 		run = cmd_worktree_create.run_start_worktree,
 	})
 
-	-- 6. Board: 完成任务（仅在已关联未完成任务的 omp 窗格露出；状态栏同源依赖）
+	-- 6. MD Board: 完成任务（仅在已关联未完成任务的 omp 窗格露出；状态栏同源依赖）
 	register_cmd({
 		id = "complete-task",
-		title = "Board: 完成任务",
+		title = "MD Board: 完成任务",
 		icon = "check",
 		available = available_undone_agent_pane,
 		run = cmd_worktree_merge.run_complete_task,

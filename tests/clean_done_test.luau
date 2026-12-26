@@ -447,7 +447,7 @@ end)
 test("config modal clean-done flow: 0 candidates, incomplete scan, cancel/Esc, live session, dirty draft, TOCTOU & confirm", function()
 	local proj, root = make_test_project(true)
 	local src_file = root .. "/notes/done.md"
-	local cfg_file = root .. "/.tern/board.json"
+	local cfg_file = root .. "/.tern/mdboard.json"
 	local cfg_json = '{"sync":{"scan_paths":["notes"],"inbox_path":"notes/inbox.md"}}'
 	local live_sid = "66666666-6666-4666-8666-666666666666"
 

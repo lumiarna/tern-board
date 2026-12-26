@@ -177,11 +177,11 @@ function store.decode_json_raw(path: string, raw: string, custom_ops: FsOps?): (
 	if not ok_d or type(val) ~= "table" then
 		local corrupt_path = path .. ".corrupt"
 		pcall(ops.write, corrupt_path, raw)
-		ops.warn("tern-board: corrupt JSON backed up to " .. corrupt_path)
+		ops.warn("tern-mdboard: corrupt JSON backed up to " .. corrupt_path)
 		return nil, "corrupt JSON in " .. path
 	end
 	if type(val.format) == "number" and val.format > store.FORMAT then
-		ops.warn("tern-board: " .. path .. " has unsupported format version " .. tostring(val.format))
+		ops.warn("tern-mdboard: " .. path .. " has unsupported format version " .. tostring(val.format))
 		return nil, "unsupported format version " .. tostring(val.format)
 	end
 	return val, nil

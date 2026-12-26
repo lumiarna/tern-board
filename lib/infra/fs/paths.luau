@@ -38,7 +38,7 @@ function paths.set_home(home: string)
 	end
 end
 
--- 仅检查 `<cwd>/.tern/board.json`（不回溯父目录）。
+-- 仅检查 `<cwd>/.tern/mdboard.json`（不回溯父目录）。
 function paths.has_config_in_cwd(cwd: string, fs_exists: ((string) -> boolean)?): boolean
 	if cwd == "" then
 		return false
@@ -67,7 +67,7 @@ function paths.data_dir(): string
 	if tern and tern.plugin and tern.plugin.data then
 		return path_util.normalize(tern.plugin.data)
 	end
-	return ".tern-board-data"
+	return ".tern-mdboard-data"
 end
 
 function paths.projects_registry_path(data_root: string?): string

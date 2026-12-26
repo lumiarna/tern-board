@@ -422,8 +422,8 @@ local function mark_existing_project_config_fault(norm_root: string, missing: bo
 	local changed = (prev == nil) or (prev.missing ~= missing) or (prev.err ~= err_msg)
 	project_config_faults[existing.cfg.pid] = { missing = missing, err = err_msg }
 	existing.cfg.config_error = err_msg
-	existing.cfg.scan_paths_error = if missing then "Missing .tern/board.json" else err_msg
-	existing.cfg.inbox_path_error = if missing then "Missing .tern/board.json" else err_msg
+	existing.cfg.scan_paths_error = if missing then "Missing .tern/mdboard.json" else err_msg
+	existing.cfg.inbox_path_error = if missing then "Missing .tern/mdboard.json" else err_msg
 	existing.cfg.default_tag_conflict_warning = nil
 	existing.cfg.scan_paths = {}
 	existing.cfg.inbox_path = nil
@@ -700,7 +700,7 @@ function sync_host.get_project_tasks_snapshot(pid: string, root: string?): InVmT
 			else true
 		local eff_err = err
 			or (if fault ~= nil then fault.err else nil)
-			or "未找到 .tern/board.json：请配置 sync.inbox_path（可选 sync.scan_paths）"
+			or "未找到 .tern/mdboard.json：请配置 sync.inbox_path（可选 sync.scan_paths）"
 		return {
 			pid = pid,
 			root = norm_root,
@@ -709,8 +709,8 @@ function sync_host.get_project_tasks_snapshot(pid: string, root: string?): InVmT
 			epoch = 0,
 			missing_config = is_missing,
 			config_error = eff_err,
-			scan_paths_error = if is_missing then "Missing .tern/board.json" else eff_err,
-			inbox_path_error = if is_missing then "Missing .tern/board.json" else eff_err,
+			scan_paths_error = if is_missing then "Missing .tern/mdboard.json" else eff_err,
+			inbox_path_error = if is_missing then "Missing .tern/mdboard.json" else eff_err,
 			default_tag_conflict_warning = nil,
 			has_scanned = false,
 			is_syncing = false,

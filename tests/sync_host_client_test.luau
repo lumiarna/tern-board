@@ -937,7 +937,7 @@ test("R-08: deleted or corrupt board.json marks fault, blocks scan/clean, and no
 		env.advance_ms(200)
 		local initial_cfg_events = config_change_events
 
-		-- 外部写坏 .tern/board.json -> 不静默返回旧 existing，快照暴露 config_error，扫描与清理均被拦截
+		-- 外部写坏 .tern/mdboard.json -> 不静默返回旧 existing，快照暴露 config_error，扫描与清理均被拦截
 		env.files[cfg_path] = "{ broken json"
 		env.run_in_host(function()
 			local snap = sync_host.get_project_tasks_snapshot(win_proj.cfg.pid, env.root)
@@ -957,14 +957,14 @@ test("R-08: deleted or corrupt board.json marks fault, blocks scan/clean, and no
 		end)
 		assert(config_change_events > initial_cfg_events, "Window notified of config change on corruption")
 
-		-- 外部删除 .tern/board.json -> 快照暴露 missing_config = true
+		-- 外部删除 .tern/mdboard.json -> 快照暴露 missing_config = true
 		env.files[cfg_path] = nil
 		env.run_in_host(function()
 			local snap = sync_host.get_project_tasks_snapshot(win_proj.cfg.pid, env.root)
 			assert_eq(snap.missing_config, true, "deleted config marks missing_config=true")
 		end)
 
-		-- 恢复合法 .tern/board.json（修改 scan_interval）-> 自动清除故障并推进 config_sig
+		-- 恢复合法 .tern/mdboard.json（修改 scan_interval）-> 自动清除故障并推进 config_sig
 		local events_before_fix = config_change_events
 		env.files[cfg_path] = '{"name":"Demo","sync":{"scan_paths":["notes"],"inbox_path":"notes/Inbox.md","scan_interval":"10m"}}'
 		env.run_in_host(function()

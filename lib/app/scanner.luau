@@ -283,7 +283,7 @@ local function enqueue_directory_item(
 							warn_once(
 								walk.proj,
 								"cap:max_files",
-								"tern-board: scan exceeded MAX_FILES ("
+								"tern-mdboard: scan exceeded MAX_FILES ("
 									.. tostring(const.MAX_FILES)
 									.. "); source retirement paused",
 								warn_fn
@@ -303,7 +303,7 @@ local function enqueue_directory_item(
 								warn_once(
 									walk.proj,
 									"cap:max_dirs",
-									"tern-board: scan exceeded MAX_DIRS ("
+									"tern-mdboard: scan exceeded MAX_DIRS ("
 										.. tostring(const.MAX_DIRS)
 										.. "); source retirement paused",
 									warn_fn
@@ -322,12 +322,12 @@ local function enqueue_directory_item(
 		-- 仅当明确为非目录（ENOTDIR）时静默跳过；权限/挂载/I/O 错误须记录以保护该子树下的已追踪卡片。
 		if not is_not_directory_error(err_s) then
 			walk.failed_dirs[item.path] = true
-			warn_once(walk.proj, "dir:" .. item.path, "tern-board: cannot list " .. item.path .. ": " .. err_s, warn_fn)
+			warn_once(walk.proj, "dir:" .. item.path, "tern-mdboard: cannot list " .. item.path .. ": " .. err_s, warn_fn)
 		end
 		return
 	end
 	walk.failed_dirs[item.path] = true
-	warn_once(walk.proj, "dir:" .. item.path, "tern-board: cannot list " .. item.path .. ": " .. err_s, warn_fn)
+	warn_once(walk.proj, "dir:" .. item.path, "tern-mdboard: cannot list " .. item.path .. ": " .. err_s, warn_fn)
 end
 
 local function scan_next_markdown_file(
@@ -342,7 +342,7 @@ local function scan_next_markdown_file(
 		warn_once(
 			walk.proj,
 			"cap:max_files",
-			"tern-board: scan exceeded MAX_FILES (" .. tostring(const.MAX_FILES) .. "); source retirement paused",
+			"tern-mdboard: scan exceeded MAX_FILES (" .. tostring(const.MAX_FILES) .. "); source retirement paused",
 			warn_fn
 		)
 		return
@@ -352,7 +352,7 @@ local function scan_next_markdown_file(
 		warn_once(
 			walk.proj,
 			"cap:max_tasks",
-			"tern-board: scan exceeded MAX_TASKS (" .. tostring(const.MAX_TASKS) .. "); source retirement paused",
+			"tern-mdboard: scan exceeded MAX_TASKS (" .. tostring(const.MAX_TASKS) .. "); source retirement paused",
 			warn_fn
 		)
 		return
@@ -361,7 +361,7 @@ local function scan_next_markdown_file(
 	if content == nil then
 		if r_err ~= nil then
 			walk.failed_files[fpath] = true
-			warn_once(walk.proj, "file:" .. fpath, "tern-board: cannot read " .. fpath .. ": " .. tostring(r_err), warn_fn)
+			warn_once(walk.proj, "file:" .. fpath, "tern-mdboard: cannot read " .. fpath .. ": " .. tostring(r_err), warn_fn)
 		end
 		return
 	end
@@ -382,7 +382,7 @@ local function scan_next_markdown_file(
 				warn_once(
 					walk.proj,
 					"cap:max_tasks",
-					"tern-board: scan exceeded MAX_TASKS (" .. tostring(const.MAX_TASKS) .. "); source retirement paused",
+					"tern-mdboard: scan exceeded MAX_TASKS (" .. tostring(const.MAX_TASKS) .. "); source retirement paused",
 					warn_fn
 				)
 				break
@@ -518,7 +518,7 @@ function scanner.run(
 				pcall(
 					warn_fn,
 					string.format(
-						"tern-board: slow scan slice (%.1fms): %s",
+						"tern-mdboard: slow scan slice (%.1fms): %s",
 						elapsed_ms,
 						state.format_timer_op(op_entry, nil)
 					)

@@ -25,7 +25,7 @@ end
 local function require_storage(): IdAllocatorStoragePort
 	if storage_port == nil then
 		error(
-			"tern-board: id_allocator storage port is not installed; call id_allocator.set_storage(...) in composition root",
+			"tern-mdboard: id_allocator storage port is not installed; call id_allocator.set_storage(...) in composition root",
 			2
 		)
 	end
@@ -39,7 +39,7 @@ function id_allocator.resolve_data_root(data_root: string?): string
 	if storage_port and storage_port.resolve_data_root then
 		return path_util.normalize(storage_port.resolve_data_root(data_root))
 	end
-	return ".tern-board-data"
+	return ".tern-mdboard-data"
 end
 
 function id_allocator.parse_next_id(raw: string?): number

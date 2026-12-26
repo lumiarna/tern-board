@@ -19,7 +19,7 @@ _Avoid_: Raw text, task text, summary
 ### Board & Views
 
 **Board**（看板）:
-直连 Host 内存权威投影的多维任务工作台（Block ID 为 `board.main`），按 **View**、**Scope** 及顶部「未开始」「已完成」开关投影 **Source Task**，支持拖拽排期与同 Block 编辑直写源笔记。
+直连 Host 内存权威投影的多维任务工作台（Block ID 为 `mdboard.main`），按 **View**、**Scope** 及顶部「未开始」「已完成」开关投影 **Source Task**，支持拖拽排期与同 Block 编辑直写源笔记。
 _Avoid_: 整理台, Organizer, task list
 
 **Lane**（泳道）:
@@ -53,7 +53,7 @@ _Avoid_: 今日计划（与逾期软计划并列时）, 计划任务
 _Avoid_: Card ID, task key
 
 **Sync Inbox**（同步收件箱）:
-`.tern/board.json` 中强制配置的 `sync.inbox_path` 目标 `.md` 笔记，专门用于头插持久化在 **Board** 内新建的任务。
+`.tern/mdboard.json` 中强制配置的 `sync.inbox_path` 目标 `.md` 笔记，专门用于头插持久化在 **Board** 内新建的任务。
 _Avoid_: Default file, capture note, 收集箱
 
 ### Sessions & Worktrees

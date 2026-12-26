@@ -112,7 +112,7 @@ test("SM05 slow first write + concurrent fast pane in same cwd never steals sibl
 	tern.fs.mkdir(session_dir)
 	tern.fs.mkdir(notes_dir)
 	tern.fs.write(
-		tmp_root .. "/.tern/board.json",
+		tmp_root .. "/.tern/mdboard.json",
 		tern.json.encode({
 			agent = { cwd = tmp_root },
 			sync = {

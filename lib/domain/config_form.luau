@@ -1,5 +1,5 @@
 --!strict
--- Layer 2 (COLA domain): `.tern/board.json` 配置表单草稿模型、同源校验、无损合并与确定性 JSON 编码（零 `tern.*` 耦合）。
+-- Layer 2 (COLA domain): `.tern/mdboard.json` 配置表单草稿模型、同源校验、无损合并与确定性 JSON 编码（零 `tern.*` 耦合）。
 
 local config = require("./config")
 local path_util = require("./path_util")

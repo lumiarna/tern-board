@@ -395,7 +395,7 @@ test("Complete task command: branchless card closes live Agent Pane & marks Done
 	pcall(tern.fs.mkdir, notes_dir)
 	seed_git_worktree(tmp_root, tmp_wt_a2, "A2", "A2")
 	tern.fs.write(
-		tmp_root .. "/.tern/board.json",
+		tmp_root .. "/.tern/mdboard.json",
 		tern.json.encode({ sync = { scan_paths = { notes_dir }, inbox_path = note_path } }, true)
 	)
 
@@ -804,7 +804,7 @@ test("Add task command and Edit Task Link Session enforce board-wide session exc
 	equal(#prompt_opts_seen, 0, "FM-6: prompt not opened when active_proj is nil")
 	assert(#toasts >= 1, "FM-6: toast shown when active_proj is nil")
 
-	-- Case 1: Board pane `Board: 新建任务` prompts single-line title (1B) and creates Backlog card + notifies board
+	-- Case 1: Board pane `MD Board: 新建任务` prompts single-line title (1B) and creates Backlog card + notifies board
 	active_proj = proj
 	toasts = {}
 	prompt_opts_seen = {}
@@ -1477,7 +1477,7 @@ test("Cross-reload wt merge recovery: KV persistence, startup lock & PID-reuse g
 	tern.fs.mkdir(tmp_root .. "/.tern")
 	tern.fs.mkdir(notes_dir)
 	tern.fs.write(
-		tmp_root .. "/.tern/board.json",
+		tmp_root .. "/.tern/mdboard.json",
 		tern.json.encode({
 			name = "reloadtest",
 			sync = { scan_paths = { notes_dir }, inbox_path = note_path },
@@ -2596,7 +2596,7 @@ test("commands: bulk probe_all_agent_pane_links and source_sync task change sync
 	tern.fs.mkdir(repo .. "/.tern")
 	tern.fs.mkdir(notes_dir)
 	tern.fs.write(
-		repo .. "/.tern/board.json",
+		repo .. "/.tern/mdboard.json",
 		tern.json.encode({
 			name = "tab-color-proj",
 			sync = { scan_paths = { notes_dir }, inbox_path = note_path },
@@ -3958,7 +3958,7 @@ test("Start worktree from linked omp Agent Pane: migration, working guard, stale
 		"card session link updated inline with worktree branch while preserving title"
 	)
 	equal(#removed_files, 1, "temporary pack archive cleaned up")
-	local expected_tmp_prefix = paths.data_dir() .. "/tmp/tern-board-session-"
+	local expected_tmp_prefix = paths.data_dir() .. "/tmp/tern-mdboard-session-"
 	assert(
 		string.sub(removed_files[1], 1, #expected_tmp_prefix) == expected_tmp_prefix,
 		"pack archive stored in private data_dir/tmp instead of shared /tmp: " .. tostring(removed_files[1])
@@ -4914,7 +4914,7 @@ test("agent_probe forwards omp_session_file to Discovering draft (never Composin
 	tern.fs.mkdir(session_dir)
 	tern.fs.mkdir(notes_dir)
 	tern.fs.write(
-		tmp_root .. "/.tern/board.json",
+		tmp_root .. "/.tern/mdboard.json",
 		tern.json.encode({
 			agent = { cwd = tmp_root },
 			sync = { scan_paths = { notes_dir }, inbox_path = note_path },
@@ -5439,7 +5439,7 @@ test("open-session startup grace preserves pre-bound task, syncs blue tab & butt
 	tern.fs.mkdir(notes_dir)
 	tern.fs.mkdir(root .. "/data")
 	tern.fs.write(
-		repo .. "/.tern/board.json",
+		repo .. "/.tern/mdboard.json",
 		tern.json.encode({ sync = { scan_paths = { notes_dir }, inbox_path = note_path } }, true)
 	)
 
@@ -5725,7 +5725,7 @@ test("start_session_for_task and start_worktree_for_task include stripped body n
 	tern.fs.mkdir(root)
 	tern.fs.mkdir(root .. "/.tern")
 	tern.fs.mkdir(notes_dir)
-	tern.fs.write(root .. "/.tern/board.json", tern.json.encode({
+	tern.fs.write(root .. "/.tern/mdboard.json", tern.json.encode({
 		sync = { scan_paths = { notes_dir }, inbox_path = note_path, scan_interval = "5m" },
 	}, true))
 
@@ -6168,7 +6168,7 @@ test("R-22: close_card_session_panes guards remote/block/foreign-task panes and 
 	tern.fs.mkdir(tmp_root .. "/.tern")
 	tern.fs.mkdir(notes_dir)
 	tern.fs.write(
-		tmp_root .. "/.tern/board.json",
+		tmp_root .. "/.tern/mdboard.json",
 		tern.json.encode({ sync = { scan_paths = { notes_dir }, inbox_path = note_path } }, true)
 	)
 
@@ -6993,7 +6993,7 @@ test("空 omp 窗格先进入 working 再落盘 omp_session_file 时，尾随重
 			end,
 		} :: any)
 
-		-- 1. 聚焦空 omp 窗格：omp_session_file 尚未落盘 -> 隐藏状态栏按钮与 Board: 关联任务
+		-- 1. 聚焦空 omp 窗格：omp_session_file 尚未落盘 -> 隐藏状态栏按钮与 MD Board: 关联任务
 		orchestrator.on_focus({ pane = 9701, tab = 71 } :: any, fake_cx)
 		equal(inspect_calls, 1, "on_focus probes empty omp pane once")
 		equal(command_env.panes.pane_session_ids[9701], nil, "no session id before file exists")

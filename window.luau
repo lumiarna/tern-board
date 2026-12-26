@@ -1,5 +1,5 @@
 --!strict
--- Layer 0: `tern-board` 分阶段引导入口（≤ 120 行，SM10 状态机）。
+-- Layer 0: `tern-mdboard` 分阶段引导入口（≤ 120 行，SM10 状态机）。
 -- 按 Clean Architecture 拓扑顺序按时间片（10ms 预算）批量加载 Window VM 模块，再启动编排器。
 
 if tern.runtime.os == "ios" then
@@ -76,7 +76,7 @@ local function step(i: number)
 			local ok_mod, err_mod = pcall(load_module, loading)
 			if not ok_mod then
 				boot_state = "Stalled"
-				tern.log.warn("tern-board: failed loading " .. loading .. ": " .. tostring(err_mod))
+				tern.log.warn("tern-mdboard: failed loading " .. loading .. ": " .. tostring(err_mod))
 				if timer_cx ~= nil then
 					pcall(function() timer_cx:toast("error", "看板模块加载失败", loading .. ": " .. tostring(err_mod)) end)
 				end
@@ -84,7 +84,7 @@ local function step(i: number)
 			end
 			local ms = tern.now() - t0
 			local log_fn = if ms >= 15 then tern.log.warn else tern.log.debug
-			log_fn(string.format("tern-board: loaded %s in %.1f ms", loading, ms))
+			log_fn(string.format("tern-mdboard: loaded %s in %.1f ms", loading, ms))
 			idx += 1
 			if (tern.now() - slice_start) >= 10 then break end
 		end
@@ -106,7 +106,7 @@ tern.on("focus", function(ev: FocusEvent, cx: WindowCx)
 		on_focus(ev, cx)
 	elseif boot_state == "Loading" and os.time() - started_at >= 20 then
 		boot_state = "Stalled"
-		tern.log.warn("tern-board: startup stalled while loading " .. loading)
+		tern.log.warn("tern-mdboard: startup stalled while loading " .. loading)
 		pcall(function() cx:toast("error", "看板启动超时未完成", "请在命令面板运行 Reload plugins。") end)
 	end
 end)

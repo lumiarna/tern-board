@@ -1,5 +1,5 @@
 --!strict
--- Layer 3: `Board: New worktree` 流程与 omp 会话 pack/unpack 迁移编排（遵循 SM06）。
+-- Layer 3: `MD Board: New worktree` 流程与 omp 会话 pack/unpack 迁移编排（遵循 SM06）。
 
 local cmd_ports = require("./cmd_ports")
 local cmd_session = require("./cmd_session")
@@ -34,7 +34,7 @@ local function next_archive_path(sid: string): string
 	local tmp_dir = cmd_ports.fs().data_dir() .. "/tmp"
 	pcall(cmd_ports.host().fs_mkdir(), tmp_dir)
 	return tmp_dir
-		.. "/tern-board-session-"
+		.. "/tern-mdboard-session-"
 		.. safe_sid
 		.. "-"
 		.. tostring(os.time())

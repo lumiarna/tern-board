@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg"
      width="1200" height="560" viewBox="0 0 1200 560"
      role="img" aria-labelledby="title desc">
-  <title id="title">tern-board 任务闭环：从 Markdown 排期到 Worktree 自动收口</title>
+  <title id="title">tern-mdboard 任务闭环：从 Markdown 排期到 Worktree 自动收口</title>
   <desc id="desc">主链路四个阶段依次为：记录排期（Backlog/Ready，头插收件箱与三视图排期）、拉起会话（Doing，新建会话粘贴草稿、写回会话链接、闪电标记自动派发）、隔离开发（Worktree 独立分支目录、会话中途迁入、模型覆盖与状态色实时可见）、一键收口（点击 Done 后合并清理分支、关闭会话窗格、写回完成标记并执行周期续建；Done 不可直接拖入）。底部回流箭头表示周期任务完成后原地续建下一期，任务始终保存在源 Markdown 文件中。</desc>
 
   <rect width="1200" height="560" rx="20" fill="#F7F7F7" stroke="#DCDCDC" stroke-width="1.5"/>

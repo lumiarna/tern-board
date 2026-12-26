@@ -2385,7 +2385,7 @@ local function build_fallback_inline_config_state(ui_state: BoardUiState): Confi
 	local root = if type(ui_state.project_root) == "string" and ui_state.project_root ~= ""
 		then ui_state.project_root
 		else "."
-	local cfg_path = if root == "." then ".tern/board.json" else (root .. "/.tern/board.json")
+	local cfg_path = if root == "." then ".tern/mdboard.json" else (root .. "/.tern/mdboard.json")
 	local draft = config_form.empty_draft()
 	return {
 		locked = true,

@@ -253,7 +253,7 @@ local function create_draft_manager(): draft.DraftManager<state.ProjectState, Wi
 			candidate_dir: string?,
 			timeout_cx: WindowCx?
 		)
-			tern.log.warn("tern-board: timed out waiting for omp Agent Session file in " .. tostring(candidate_dir or ""))
+			tern.log.warn("tern-mdboard: timed out waiting for omp Agent Session file in " .. tostring(candidate_dir or ""))
 			sync_client.mutate_card(card.proj, card.id_key, { append_missing_note = true }, timeout_cx, nil)
 		end,
 		serialize_card_project = function(proj: state.ProjectState): (string, string)
@@ -297,7 +297,7 @@ local function save_known_project_roots()
 	local encoded = tern.json.encode(tern.json.array(roots), true)
 	local ok_w, err_w = fs_port.write_text(fs_port.projects_registry_path(), encoded)
 	if not ok_w and tern and tern.log and tern.log.warn then
-		tern.log.warn("tern-board: failed to save projects.json: " .. tostring(err_w))
+		tern.log.warn("tern-mdboard: failed to save projects.json: " .. tostring(err_w))
 	end
 end
 
@@ -406,7 +406,7 @@ local function ensure_worktree_for_cwd(raw_cwd: string?): boolean
 	return false
 end
 
--- 核心不变量 1：仅当 `<root>/.tern/board.json` 直接存在时才注册或刷新项目。
+-- 核心不变量 1：仅当 `<root>/.tern/mdboard.json` 直接存在时才注册或刷新项目。
 function orchestrator.register_or_refresh_project(
 	root: string,
 	skip_save_roots: boolean?,
@@ -415,7 +415,7 @@ function orchestrator.register_or_refresh_project(
 	local fs_port = cmd_ports.fs()
 	local norm_root = path_util.normalize(root)
 	if not fs_port.has_config_in_cwd(norm_root, tern.fs.exists) then
-		return nil, "No .tern/board.json in " .. norm_root
+		return nil, "No .tern/mdboard.json in " .. norm_root
 	end
 	local cfg, err = config.load_config(norm_root, cmd_ports.host().cached_home(), tern.fs.read, tern.json.decode)
 	if not cfg then
@@ -484,7 +484,7 @@ local function lookup_pane_project(pane: status.PaneLike): state.ProjectState?
 		local refreshed, _ = orchestrator.register_or_refresh_project(existing.cfg.root)
 		return refreshed or existing
 	end
-	-- 核心不变量 1：仅检查 `<pane.cwd>/.tern/board.json`
+	-- 核心不变量 1：仅检查 `<pane.cwd>/.tern/mdboard.json`
 	local fs_port = cmd_ports.fs()
 	if pane.cwd and pane.cwd ~= "" and fs_port.has_config_in_cwd(pane.cwd, tern.fs.exists) then
 		local reg, _ = orchestrator.register_or_refresh_project(pane.cwd)
@@ -716,7 +716,7 @@ local function run_timed_op<T...>(
 	local elapsed_ms, done_op = state.end_timer_op(prev, current_loop_now_ms())
 	if elapsed_ms >= const.SLOW_TIMER_WARN_MS then
 		log_warn_safe(string.format(
-			"tern-board: slow timer slice (%.1fms): %s",
+			"tern-mdboard: slow timer slice (%.1fms): %s",
 			elapsed_ms,
 			state.format_timer_op(done_op, nil)
 		))
@@ -1422,7 +1422,7 @@ function orchestrator.on_budget(
 	local now_ms = if opts and opts.now_ms then opts.now_ms() else current_loop_now_ms()
 	local affects_timer = ev.hook == nil or ev.hook == "timer"
 	if ev.state == "resumed" then
-		warn_fn("tern-board: hook budget event: " .. tostring(ev.hook) .. " state=" .. tostring(ev.state))
+		warn_fn("tern-mdboard: hook budget event: " .. tostring(ev.hook) .. " state=" .. tostring(ev.state))
 		if affects_timer then
 			timer_hook_paused = false
 			timer_paused_until_ms = 0
@@ -1459,7 +1459,7 @@ function orchestrator.on_budget(
 	local blame = state.take_active_timer_op()
 	local blame_log = state.format_timer_op(blame, now_ms)
 	warn_fn(string.format(
-		"tern-board: hook budget event: %s state=%s paused_ms=%d | blame: %s",
+		"tern-mdboard: hook budget event: %s state=%s paused_ms=%d | blame: %s",
 		tostring(ev.hook),
 		tostring(ev.state),
 		paused_ms,
@@ -1826,7 +1826,7 @@ local function handle_sync_config_changed(
 			or summary.inbox_path_error ~= nil
 		)
 	then
-		local eff_err = summary.config_error or err or "Invalid or missing .tern/board.json"
+		local eff_err = summary.config_error or err or "Invalid or missing .tern/mdboard.json"
 		proj.cfg.config_error = eff_err
 		proj.cfg.scan_paths_error = summary.scan_paths_error or eff_err
 		proj.cfg.inbox_path_error = summary.inbox_path_error or eff_err

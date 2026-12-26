@@ -1108,15 +1108,15 @@ test("commands.register registers exact 6 Palette commands with context-gated ta
 	for i, exp_id in ipairs(expected_order) do
 		equal(registered_ids[i], exp_id, "command #" .. tostring(i) .. " is " .. exp_id)
 	end
-	equal(registered_by_id["open"].title, "Board: 打开看板", "open title")
+	equal(registered_by_id["open"].title, "MD Board: 打开看板", "open title")
 	equal(registered_by_id["open"].available, nil, "open is always available")
-	equal(registered_by_id["add-task"].title, "Board: 新建任务", "add-task title")
+	equal(registered_by_id["add-task"].title, "MD Board: 新建任务", "add-task title")
 	equal(registered_by_id["add-task"].icon, "plus", "add-task icon")
 	equal(registered_by_id["add-task"].available, nil, "add-task is always available")
-	equal(registered_by_id["link-task"].title, "Board: 关联任务", "link-task title")
+	equal(registered_by_id["link-task"].title, "MD Board: 关联任务", "link-task title")
 	equal(registered_by_id["link-task"].icon, "link", "link-task icon")
 	assert(type(registered_by_id["link-task"].available) == "function", "link-task declares available predicate")
-	equal(registered_by_id["complete-task"].title, "Board: 完成任务", "complete-task title")
+	equal(registered_by_id["complete-task"].title, "MD Board: 完成任务", "complete-task title")
 	equal(registered_by_id["complete-task"].icon, "check", "complete-task icon")
 	assert(type(registered_by_id["edit-task"].available) == "function", "edit-task declares available predicate")
 	assert(

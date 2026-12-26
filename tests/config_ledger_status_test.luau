@@ -1,6 +1,6 @@
 --!strict
 -- Layer 2 核心域测试：`config`、`id_allocator`、`store`、`status`：
--- 1. 核心不变量 1：严格检查 `<cwd>/.tern/board.json`（零父目录回溯、无配置不自动建空文件）
+-- 1. 核心不变量 1：严格检查 `<cwd>/.tern/mdboard.json`（零父目录回溯、无配置不自动建空文件）
 -- 2. `sync.scan_paths` 与 `sync.inbox_path` 双必填配置门禁、`effective_scan_targets` 去重合并
 -- 3. `sync.exclude_tags`、`agent.tag_sessions` 与 Task-Board 通配符/层级标签匹配
 -- 4. `id_allocator` 全局单调分配与 `store`（JSON 损坏 `.corrupt` 隔离、父目录守卫）
@@ -30,10 +30,10 @@ local function test(label: string, run: () -> ())
 	cases += 1
 end
 
--- 1. 核心不变量 1：严格检查 `<cwd>/.tern/board.json`，绝不向父目录回溯
-test("find_project_root 仅检查当前目录 .tern/board.json 且绝不回溯父目录", function()
+-- 1. 核心不变量 1：严格检查 `<cwd>/.tern/mdboard.json`，绝不向父目录回溯
+test("find_project_root 仅检查当前目录 .tern/mdboard.json 且绝不回溯父目录", function()
 	local existing: { [string]: boolean } = {
-		["/Users/test/Workspace/repo/.tern/board.json"] = true,
+		["/Users/test/Workspace/repo/.tern/mdboard.json"] = true,
 	}
 	local function fs_exists(p: string): boolean
 		return existing[p] == true
@@ -209,10 +209,10 @@ test("load_config 双必填配置门禁对缺失或非法 scan_paths 与 inbox_p
 end)
 
 -- 4. ensure_project_initialized 不再自动创建空 `{}` 或 `TASKS.md`
-test("ensure_project_initialized 无 .tern/board.json 时返回明确错误且不写入任何文件", function()
+test("ensure_project_initialized 无 .tern/mdboard.json 时返回明确错误且不写入任何文件", function()
 	local existing: { [string]: boolean } = {
 		["/Users/test/Workspace/existing-proj"] = true,
-		["/Users/test/Workspace/existing-proj/.tern/board.json"] = true,
+		["/Users/test/Workspace/existing-proj/.tern/mdboard.json"] = true,
 		["/Users/test/Workspace/new-proj"] = true,
 	}
 	local mkdir_calls = 0
@@ -229,13 +229,13 @@ test("ensure_project_initialized 无 .tern/board.json 时返回明确错误且�
 		end,
 	}
 
-	-- 已存在 .tern/board.json 直接命中
+	-- 已存在 .tern/mdboard.json 直接命中
 	local ok_res = config.ensure_project_initialized("/Users/test/Workspace/existing-proj", "/Users/test", cb)
 	equal(ok_res.root, "/Users/test/Workspace/existing-proj", "existing project root returned")
 	equal(ok_res.created_config, false, "created_config is false")
 	equal(ok_res.error, nil, "no error for existing project")
 
-	-- 未配置 .tern/board.json 拒绝自动建文件并返回错误
+	-- 未配置 .tern/mdboard.json 拒绝自动建文件并返回错误
 	local miss_res = config.ensure_project_initialized("/Users/test/Workspace/new-proj", "/Users/test", cb)
 	equal(miss_res.root, nil, "unconfigured dir returns root = nil")
 	equal(miss_res.created_config, false, "created_config stays false")
@@ -504,10 +504,10 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 		equal(#agent_segs, 2, "unlinked omp Agent Pane emits 2 status segments")
 		equal(agent_segs[1].text, "新建任务", "segment 1 text is 新建任务")
 		equal(agent_segs[1].icon, "plus", "segment 1 icon is plus")
-		equal(agent_segs[1].command, "plugin.board.add-task", "segment 1 command")
+		equal(agent_segs[1].command, "plugin.mdboard.add-task", "segment 1 command")
 		equal(agent_segs[2].text, "关联任务", "segment 2 text is 关联任务")
 		equal(agent_segs[2].icon, "link", "segment 2 icon is link")
-		equal(agent_segs[2].command, "plugin.board.link-task", "segment 2 command")
+		equal(agent_segs[2].command, "plugin.mdboard.link-task", "segment 2 command")
 	end
 	equal(
 		status.is_unlinked_agent_pane_command_available(
@@ -570,11 +570,11 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 	if linked_segs then
 		equal(#linked_segs, 3, "linked non-Done omp Agent Pane emits 3 status segments")
 		equal(linked_segs[1].text, "编辑任务", "segment 1 is 编辑任务")
-		equal(linked_segs[1].command, "plugin.board.edit-task", "segment 1 command")
+		equal(linked_segs[1].command, "plugin.mdboard.edit-task", "segment 1 command")
 		equal(linked_segs[2].text, "新建 Worktree", "segment 2 is 新建 Worktree")
-		equal(linked_segs[2].command, "plugin.board.start-worktree", "segment 2 command")
+		equal(linked_segs[2].command, "plugin.mdboard.start-worktree", "segment 2 command")
 		equal(linked_segs[3].text, "完成任务", "segment 3 is 完成任务")
-		equal(linked_segs[3].command, "plugin.board.complete-task", "segment 3 command")
+		equal(linked_segs[3].command, "plugin.mdboard.complete-task", "segment 3 command")
 	end
 
 	-- Wt_Creating 进度禁用「新建 Worktree」按钮
@@ -593,7 +593,7 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 		equal(linked_creating_segs[2].text, "创建中: Preparing branch", "segment 2 shows creating progress")
 		equal(linked_creating_segs[2].tone, "muted", "segment 2 muted while creating")
 		equal(linked_creating_segs[2].command, nil, "segment 2 disabled while creating")
-		equal(linked_creating_segs[3].command, "plugin.board.complete-task", "segment 3 remains enabled")
+		equal(linked_creating_segs[3].command, "plugin.mdboard.complete-task", "segment 3 remains enabled")
 	end
 
 	-- Wt_Merging 进度禁用「完成任务」按钮
@@ -609,7 +609,7 @@ test("status.format_status_segments 输出本地 omp Agent 窗格联动按钮并
 	assert(linked_merging_segs ~= nil, "linked merging segments returned")
 	if linked_merging_segs then
 		equal(#linked_merging_segs, 3, "still 3 segments while merging")
-		equal(linked_merging_segs[2].command, "plugin.board.start-worktree", "segment 2 remains enabled")
+		equal(linked_merging_segs[2].command, "plugin.mdboard.start-worktree", "segment 2 remains enabled")
 		equal(linked_merging_segs[3].text, "合并中: Rebasing onto main", "segment 3 shows merge progress")
 		equal(linked_merging_segs[3].tone, "muted", "segment 3 muted while merging")
 		equal(linked_merging_segs[3].command, nil, "segment 3 disabled while merging")
@@ -935,8 +935,8 @@ test("status: Agent Tab 泳道着色同步、手动改色保护与分屏焦点�
 	equal(managed[2], nil, "closed tab pruned from managed_tab_colors")
 end)
 
--- 10. 看板 Block (`board.main`) 零底部状态栏段且项目解析保持完整
-test("status: board.main 全状态不输出底部状态栏段且项目解析完整", function()
+-- 10. 看板 Block (`mdboard.main`) 零底部状态栏段且项目解析保持完整
+test("status: mdboard.main 全状态不输出底部状态栏段且项目解析完整", function()
 	local proj = {
 		cfg = {
 			root = "/Users/test/Workspace/api-service",
@@ -952,14 +952,14 @@ test("status: board.main 全状态不输出底部状态栏段且项目解析完�
 	}
 	local by_pid = { [proj.cfg.pid] = proj }
 
-	equal(status.is_board_pane({ block = "board.main" }), true, "board.main detected")
-	equal(status.is_board_pane({ block = "plugin.board.main" }), true, "plugin.board.main detected")
-	equal(status.is_board_pane({ program = "board.main" }), true, "program=board.main detected")
-	equal(status.is_board_pane({ block = "board.main", host = "ssh-dev" }), false, "remote board rejected")
+	equal(status.is_board_pane({ block = "mdboard.main" }), true, "mdboard.main detected")
+	equal(status.is_board_pane({ block = "plugin.mdboard.main" }), true, "plugin.mdboard.main detected")
+	equal(status.is_board_pane({ program = "mdboard.main" }), true, "program=mdboard.main detected")
+	equal(status.is_board_pane({ block = "mdboard.main", host = "ssh-dev" }), false, "remote board rejected")
 
 	equal(
 		status.resolve_board_pane_project(
-			{ pane = 8801, block = "board.main", cwd = "/Users/test/unrelated" },
+			{ pane = 8801, block = "mdboard.main", cwd = "/Users/test/unrelated" },
 			by_pid,
 			{ ["8801"] = proj.cfg.pid }
 		),
@@ -968,7 +968,7 @@ test("status: board.main 全状态不输出底部状态栏段且项目解析完�
 	)
 	equal(
 		status.resolve_board_pane_project(
-			{ pane = 8802, program = "plugin.board.main", cwd = "/Users/test/Workspace/api-service" },
+			{ pane = 8802, program = "plugin.mdboard.main", cwd = "/Users/test/Workspace/api-service" },
 			by_pid
 		),
 		proj,
@@ -977,35 +977,35 @@ test("status: board.main 全状态不输出底部状态栏段且项目解析完�
 
 	equal(
 		status.format_status_segments(
-			{ pane = 8801, block = "board.main", cwd = "/Users/test/unrelated" },
+			{ pane = 8801, block = "mdboard.main", cwd = "/Users/test/unrelated" },
 			by_pid,
 			nil,
 			nil,
 			{ ["8801"] = proj.cfg.pid }
 		),
 		nil,
-		"idle board.main emits nil status bar segments"
+		"idle mdboard.main emits nil status bar segments"
 	)
 
 	proj.scanner_state = "Walking"
 	equal(
 		status.format_status_segments(
-			{ pane = 8802, program = "plugin.board.main", cwd = "/Users/test/Workspace/api-service" },
+			{ pane = 8802, program = "plugin.mdboard.main", cwd = "/Users/test/Workspace/api-service" },
 			by_pid
 		),
 		nil,
-		"scanning board.main emits nil status bar segments"
+		"scanning mdboard.main emits nil status bar segments"
 	)
 	proj.scanner_state = "Idle"
 
 	state.set_wt_state(proj :: any, "Wt_Creating", nil)
 	equal(
 		status.format_status_segments(
-			{ pane = 8802, program = "plugin.board.main", cwd = "/Users/test/Workspace/api-service" },
+			{ pane = 8802, program = "plugin.mdboard.main", cwd = "/Users/test/Workspace/api-service" },
 			by_pid
 		),
 		nil,
-		"Wt_Creating board.main emits nil status bar segments"
+		"Wt_Creating mdboard.main emits nil status bar segments"
 	)
 	state.set_wt_state(proj :: any, "Wt_None", nil)
 end)

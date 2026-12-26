@@ -1,8 +1,8 @@
 schema = 1
-id = "board"
-name = "Board"
+id = "mdboard"
+name = "MD Board"
 version = "0.1.0"
-description = "以 Markdown 为事实源的多维任务看板（兼容 Obsidian 任务语法），并关联 omp Agent 会话与 Worktree。"
+description = "Markdown-first multi-view task board for Tern (Obsidian Tasks compatible), with omp agent sessions and Git worktree landing."
 
 host = "host.luau"
 window = "window.luau"
@@ -10,7 +10,7 @@ styles = ["styles.css"]
 
 [[blocks]]
 id = "main"
-title = "Board"
+title = "MD Board"
 icon = "columns"
 palette = false
 

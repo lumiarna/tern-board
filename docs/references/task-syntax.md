@@ -1,8 +1,8 @@
-本参考定义 `tern-board` 支持的 Obsidian Tasks 规范 Emoji 任务语法解析契约，覆盖 13 项标准内联属性、自有扩展及未支持边界。阅读本文后，用户可明确 Markdown 源文档中的任务写法，确认哪些属性参与排序、排期或自动化联动，哪些属性仅作文本保留。专有术语沿用仓库 `GLOSSARY.md` 约定，泳道流转与完成收口见 [workflow.md](workflow.md)。
+本参考定义 `tern-mdboard` 支持的 Obsidian Tasks 规范 Emoji 任务语法解析契约，覆盖 13 项标准内联属性、自有扩展及未支持边界。阅读本文后，用户可明确 Markdown 源文档中的任务写法，确认哪些属性参与排序、排期或自动化联动，哪些属性仅作文本保留。专有术语沿用仓库 `GLOSSARY.md` 约定，泳道流转与完成收口见 [workflow.md](workflow.md)。
 
 ## 任务行格式与复选框规则
 
-`tern-board` 遵循 Obsidian Tasks 的 Emoji 语法，在 Markdown 清单项后附加带空格的 Emoji 属性表达任务元数据。源文件解析器（[task_writeback.luau](../../lib/domain/task_writeback.luau)）按单行前缀识别 `Source Task`：
+`tern-mdboard` 遵循 Obsidian Tasks 的 Emoji 语法，在 Markdown 清单项后附加带空格的 Emoji 属性表达任务元数据。源文件解析器（[task_writeback.luau](../../lib/domain/task_writeback.luau)）按单行前缀识别 `Source Task`：
 
 ```text
 [前导缩进或引用 >]<列表符号> [<状态字符>] <任务描述与内联属性>
@@ -50,9 +50,9 @@
 - **Task ID 校验**：合法 ID 须匹配 `^[A-Za-z0-9][A-Za-z0-9_-]*$` 且长度 `≤ 32`，索引键按小写归一化。非法 ID（如 `🆔 中文` 或行尾裸 `🆔`）输出告警且不覆盖原值。
 - **同行重复属性**：单行重复出现同类属性时，解析器保留首次出现值，并从 `Clean Title` 剥离全部同类片段。
 
-## tern-board 扩展语法
+## tern-mdboard 扩展语法
 
-除 13 项标准属性外，`tern-board` 定义了 2 项标题行扩展与 3 类缩进正文元数据；Obsidian Tasks 将其视作普通文本，互不冲突。
+除 13 项标准属性外，`tern-mdboard` 定义了 2 项标题行扩展与 3 类缩进正文元数据；Obsidian Tasks 将其视作普通文本，互不冲突。
 
 ### 标题行工作流标记
 
@@ -87,7 +87,7 @@
 
 ## 未支持范围与边界约束
 
-下列语法与能力不在 `tern-board` 支持范围内：
+下列语法与能力不在 `tern-mdboard` 支持范围内：
 
 - **Dataview / Native 键值属性与非交集属性**：不解析 `[key:: val]`（`[archived:: true]` 归档标记除外）、`@key(...)`、`⏰` / 行首 `HH:MM - HH:MM` 时段与 `(@...)` 提醒；相关文本原样留在 `Clean Title`。
 - **` ```tasks ` 查询代码块**：不解析也不渲染 Obsidian Tasks 查询脚本；多维筛选、视图与排序由 `Board` 承载。

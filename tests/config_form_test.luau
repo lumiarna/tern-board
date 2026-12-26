@@ -1,5 +1,5 @@
 --!strict
--- `.tern/board.json` 配置 UI（Domain `config_form` + `board_config_view` + `board_host_config`）完整离线测试套件。
+-- `.tern/mdboard.json` 配置 UI（Domain `config_form` + `board_config_view` + `board_host_config`）完整离线测试套件。
 
 local serde = require("@lune/serde")
 local config = require("../lib/domain/config")
@@ -410,7 +410,7 @@ test("board_view renders config button in toolbar and inline config page when co
 		show_done = false,
 		layout_corrupt = false,
 		missing_config = true,
-		config_error = "Missing .tern/board.json",
+		config_error = "Missing .tern/mdboard.json",
 		cols = 120,
 	})
 
@@ -441,7 +441,7 @@ test("board_config_view renders corrupt banner, overwrite confirm, close confirm
 
 	local corrupt_overlay = board_config_view.build_overlay(ui, {
 		locked = false,
-		config_path = "/work/demo/.tern/board.json",
+		config_path = "/work/demo/.tern/mdboard.json",
 		status = "corrupt",
 		parse_error = "unexpected EOF",
 		draft = draft,
@@ -460,7 +460,7 @@ test("board_config_view renders corrupt banner, overwrite confirm, close confirm
 
 	local close_overlay = board_config_view.build_overlay(ui, {
 		locked = false,
-		config_path = "/work/demo/.tern/board.json",
+		config_path = "/work/demo/.tern/mdboard.json",
 		status = "ok",
 		draft = draft,
 		cursors = {},
@@ -480,7 +480,7 @@ test("board_config_view renders corrupt banner, overwrite confirm, close confirm
 
 	local confirm_overlay = board_config_view.build_overlay(ui, {
 		locked = false,
-		config_path = "/work/demo/.tern/board.json",
+		config_path = "/work/demo/.tern/mdboard.json",
 		status = "ok",
 		draft = draft,
 		cursors = {},
@@ -557,9 +557,9 @@ test("board_host config_editor end-to-end flow: missing -> edit -> dirty close g
 				rev = if missing then 0 else 1,
 				epoch = if missing then 0 else 1,
 				missing_config = missing,
-				config_error = if missing then "Missing .tern/board.json" else nil,
-				scan_paths_error = if missing then "Missing .tern/board.json" else nil,
-				inbox_path_error = if missing then "Missing .tern/board.json" else nil,
+				config_error = if missing then "Missing .tern/mdboard.json" else nil,
+				scan_paths_error = if missing then "Missing .tern/mdboard.json" else nil,
+				inbox_path_error = if missing then "Missing .tern/mdboard.json" else nil,
 				has_scanned = not missing,
 				is_syncing = false,
 				scan_incomplete = false,
@@ -605,7 +605,7 @@ test("board_host config_editor end-to-end flow: missing -> edit -> dirty close g
 	local rendered_inline = board_config_view.build_overlay(make_ui(), {
 		locked = true,
 		focused_field = "cfg-scan-path-1",
-		config_path = "/work/demo/.tern/board.json",
+		config_path = "/work/demo/.tern/mdboard.json",
 		status = "missing",
 		draft = (st.active_modal :: any).draft,
 		cursors = (st.active_modal :: any).cursors,
@@ -629,7 +629,7 @@ test("board_host config_editor end-to-end flow: missing -> edit -> dirty close g
 	blk.event(st, { ev = "edit", id = "main.inline-config-editor.cfg-inbox-path", text = "~/Notes/inbox.md" } :: any, cx)
 	blk.event(st, { ev = "action", act = "config-save" } :: any, cx)
 	equal(st.active_modal, nil, "inline config closes after save")
-	is_true(files["/work/demo/.tern/board.json"] ~= nil, "board.json written")
+	is_true(files["/work/demo/.tern/mdboard.json"] ~= nil, "board.json written")
 	equal(#reloaded_roots, 1, "reload_project_config invoked")
 	equal(scan_triggers, 1, "trigger_scan_direct invoked after save")
 	equal(st.missing_config, false, "board leaves missing_config state")
@@ -658,22 +658,22 @@ test("board_host config_editor end-to-end flow: missing -> edit -> dirty close g
 	equal(st.active_modal, nil, "discard returns to board")
 
 	-- 损坏 JSON：打开后直接点 config-save 必须被拦截进入 overwrite_confirm，未确认前不覆写磁盘
-	files["/work/demo/.tern/board.json"] = "{ invalid json"
+	files["/work/demo/.tern/mdboard.json"] = "{ invalid json"
 	blk.event(st, { ev = "action", act = "open-config-editor" } :: any, cx)
 	equal((st.active_modal :: any).status, "corrupt", "detects corrupt JSON")
 	blk.event(st, { ev = "edit", id = "layer.modal-config-editor.cfg-scan-path-1", text = "~/Notes/new" } :: any, cx)
 	blk.event(st, { ev = "edit", id = "layer.modal-config-editor.cfg-inbox-path", text = "~/Notes/new.md" } :: any, cx)
 	blk.event(st, { ev = "action", act = "config-save" } :: any, cx)
 	is_true(st.active_modal ~= nil and (st.active_modal :: any).overwrite_confirm == true, "corrupt blocks silent overwrite")
-	equal(files["/work/demo/.tern/board.json"], "{ invalid json", "disk file untouched before overwrite confirm")
+	equal(files["/work/demo/.tern/mdboard.json"], "{ invalid json", "disk file untouched before overwrite confirm")
 
 	blk.event(st, { ev = "action", act = "config-confirm-overwrite" } :: any, cx)
 	equal(st.active_modal, nil, "modal closes after confirmed overwrite")
-	contains(files["/work/demo/.tern/board.json"], "~/Notes/new.md", "new config written after confirm")
+	contains(files["/work/demo/.tern/mdboard.json"], "~/Notes/new.md", "new config written after confirm")
 
 	local all_text = table.concat(collect_texts(board_config_view.build_overlay(make_ui(), {
 		locked = false,
-		config_path = "/work/demo/.tern/board.json",
+		config_path = "/work/demo/.tern/mdboard.json",
 		status = "ok",
 		draft = config_form.empty_draft(),
 		cursors = {},
@@ -735,9 +735,9 @@ test("external config fix via subscribe_tasks callback exits inline config edito
 				rev = rev,
 				epoch = rev,
 				missing_config = missing,
-				config_error = if missing then "Missing .tern/board.json" else nil,
-				scan_paths_error = if missing then "Missing .tern/board.json" else nil,
-				inbox_path_error = if missing then "Missing .tern/board.json" else nil,
+				config_error = if missing then "Missing .tern/mdboard.json" else nil,
+				scan_paths_error = if missing then "Missing .tern/mdboard.json" else nil,
+				inbox_path_error = if missing then "Missing .tern/mdboard.json" else nil,
 				has_scanned = not missing,
 				is_syncing = false,
 				scan_incomplete = false,
@@ -769,7 +769,7 @@ test("external config fix via subscribe_tasks callback exits inline config edito
 	)
 	is_true(subscribed_listener ~= nil, "subscribe_tasks registered listener")
 
-	-- 模拟外部补齐 .tern/board.json 后 sync_host 通过订阅通知刷新看板
+	-- 模拟外部补齐 .tern/mdboard.json 后 sync_host 通过订阅通知刷新看板
 	missing = false
 	rev = 1
 	(subscribed_listener :: (string) -> ())(st.pid)
@@ -816,9 +816,9 @@ test("path existence check defers until blur or add-scan-path instead of while t
 				rev = 0,
 				epoch = 0,
 				missing_config = true,
-				config_error = "Missing .tern/board.json",
-				scan_paths_error = "Missing .tern/board.json",
-				inbox_path_error = "Missing .tern/board.json",
+				config_error = "Missing .tern/mdboard.json",
+				scan_paths_error = "Missing .tern/mdboard.json",
+				inbox_path_error = "Missing .tern/mdboard.json",
 				has_scanned = false,
 				is_syncing = false,
 				scan_incomplete = false,
@@ -908,7 +908,7 @@ test("R-06: config overlay protocol uses = actions, board.ed-wrap-row, and stand
     }
   }
 }]]
-	local cfg_path = "/work/proto/.tern/board.json"
+	local cfg_path = "/work/proto/.tern/mdboard.json"
 	board_host.set_ports({
 		store_format = 1,
 		home = function() return "/Users/dev" end,
@@ -1039,7 +1039,7 @@ test("board_config_view renders default_tag guidance and dual-side conflict erro
 	local tree = board_config_view.build_overlay(ui, {
 		locked = false,
 		focused_field = nil,
-		config_path = "/work/proj/.tern/board.json",
+		config_path = "/work/proj/.tern/mdboard.json",
 		status = "ok",
 		parse_error = nil,
 		draft = draft,

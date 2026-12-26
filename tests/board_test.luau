@@ -1,7 +1,7 @@
 --!strict
 -- 看板（`board.main`）全量测试套件（同 Host VM 内存直连架构）：
 -- 1. 标题收口「看板」、6 档优先级视图与日期双视图投影、layout.json 持久化与损坏恢复
--- 2. 配置门禁空态（缺 .tern/board.json / 缺 scan_paths）、缺 inbox_path 提示与建卡拦截、首次扫描加载态
+-- 2. 配置门禁空态（缺 .tern/mdboard.json / 缺 scan_paths）、缺 inbox_path 提示与建卡拦截、首次扫描加载态
 -- 3. 同 VM 内存直连写回（拖拽改优先级、快捷/自定义日期、多 Pane 同步、失败保护）
 -- 4. 同 Block 编辑层（标题/备注/泳道/优先级/标签/删除直调 sync_host + expected_clean_title/expected_notes CAS 冲突刷新与 Toast）
 -- 5. AI 自动排优先级端到端与单步撤销（batch_mutate_cards_direct + CAS 守卫）
@@ -735,11 +735,11 @@ test("title is unified to Board, 6 priority groups partition tasks, and hard dea
 end)
 
 -- ============================================================================
--- 用例 2：配置门禁空态（缺 .tern/board.json / 缺 scan_paths）、缺 inbox_path 提示与建卡拦截、首次扫描加载态
+-- 用例 2：配置门禁空态（缺 .tern/mdboard.json / 缺 scan_paths）、缺 inbox_path 提示与建卡拦截、首次扫描加载态
 -- ============================================================================
 
 test("config gate empty states: missing board.json, missing scan_paths, missing inbox_path banner & add-task block, initial scanning state", function()
-	-- 2a. 未配置 .tern/board.json -> 直接在 layer 弹出配置浮层
+	-- 2a. 未配置 .tern/mdboard.json -> 直接在 layer 弹出配置浮层
 	with_host_env("/tmp/tern-org-missing-cfg", "", { 10 }, function(h)
 		local cx = h.make_cx(10)
 		local st = h.def.init(cx, { h.dir }, nil)
@@ -749,7 +749,7 @@ test("config gate empty states: missing board.json, missing scan_paths, missing 
 		local txt = tree_text(modal_node)
 		assert(txt:find("项目配置", 1, true) ~= nil, "config overlay heading")
 		local meta_txt = if type(modal_node.p) == "table" and type(modal_node.p.meta) == "string" then modal_node.p.meta else ""
-		assert((txt .. " " .. meta_txt):find(".tern/board.json", 1, true) ~= nil, "config overlay mentions .tern/board.json")
+		assert((txt .. " " .. meta_txt):find(".tern/mdboard.json", 1, true) ~= nil, "config overlay mentions .tern/mdboard.json")
 		assert(txt:find("scan_paths", 1, true) ~= nil, "config overlay renders scan_paths field")
 		assert(txt:find("inbox_path", 1, true) ~= nil, "config overlay renders inbox_path field")
 		assert(find_node(modal_node, "cfg-save") ~= nil, "save button present")
@@ -757,13 +757,13 @@ test("config gate empty states: missing board.json, missing scan_paths, missing 
 		h.def.unmount(st, cx)
 	end, {
 		missing_config = true,
-		config_error = "未找到 .tern/board.json",
-		scan_paths_error = "Missing .tern/board.json",
-		inbox_path_error = "Missing .tern/board.json",
+		config_error = "未找到 .tern/mdboard.json",
+		scan_paths_error = "Missing .tern/mdboard.json",
+		inbox_path_error = "Missing .tern/mdboard.json",
 		has_scanned = false,
 	})
 
-	-- 2b. 有 .tern/board.json 但缺少 scan_paths -> 同样直接弹出配置浮层
+	-- 2b. 有 .tern/mdboard.json 但缺少 scan_paths -> 同样直接弹出配置浮层
 	with_host_env("/tmp/tern-org-missing-scan", "", { 11 }, function(h)
 		local cx = h.make_cx(11)
 		local st = h.def.init(cx, { h.dir }, nil)
@@ -1909,7 +1909,7 @@ test("start-session shows busy loading state on card and editor, blocks duplicat
 	}
 	local src_map: { [string]: task_writeback.SourceTask } = { a1 = task_a1 }
 	tern.fs.write(
-		root_dir .. "/.tern/board.json",
+		root_dir .. "/.tern/mdboard.json",
 		'{"sync":{"scan_paths":["notes"],"inbox_path":"notes/Tasks.md"}}\n'
 	)
 

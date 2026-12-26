@@ -1,4 +1,4 @@
-本文定义 `tern-board` 的 COLA 分层、双 VM 拓扑、同步与端口契约。所有约束服从单一前提：**纯文本 Markdown 文件是唯一长期事实源（任务语法兼容 Obsidian）**。阅读本文后，开发者可定位模块归属，安全修改同步与工作流，也可接入新 Agent、Worktree 或 ADE 宿主。专有术语见 [GLOSSARY.md](GLOSSARY.md)，任务语法与写回契约见 [docs/references/task-syntax.md](docs/references/task-syntax.md)，泳道与清理契约见 [docs/references/workflow.md](docs/references/workflow.md)。
+本文定义 `tern-mdboard` 的 COLA 分层、双 VM 拓扑、同步与端口契约。所有约束服从单一前提：**纯文本 Markdown 文件是唯一长期事实源（任务语法兼容 Obsidian）**。阅读本文后，开发者可定位模块归属，安全修改同步与工作流，也可接入新 Agent、Worktree 或 ADE 宿主。专有术语见 [GLOSSARY.md](GLOSSARY.md)，任务语法与写回契约见 [docs/references/task-syntax.md](docs/references/task-syntax.md)，泳道与清理契约见 [docs/references/workflow.md](docs/references/workflow.md)。
 
 ## 核心原则与架构约束
 
@@ -68,7 +68,7 @@ Tern 宿主将窗口逻辑与原生块视图拆入两个独立 Luau VM，入口�
 flowchart LR
     W["Window VM (window.luau · 50ms UI 预算)<br/>sync_client 轻量镜像 · 6 条命令 · 窗格/会话/Tab 交互"]
     RPC["cx.hosts:send (kind=sync_engine / board)<br/>+ tern.kv (KV_SYNC_STATE 单调 rev 快照)"]
-    RT["tern-board://board 路由 (仅命令/会话/弹窗)"]
+    RT["tern-mdboard://board 路由 (仅命令/会话/弹窗)"]
     H["Host VM (host.luau · 2000ms Worker 预算)<br/>sync_host 内存权威直写引擎 ⇄ 同 VM 直连 Board Block"]
     FS["磁盘 (Markdown 源文档 + next-id)"]
 
@@ -80,7 +80,7 @@ flowchart LR
 ```
 
 - **Host VM 单一写者**：`host.luau` 与 `lib/adapter/sync_host.luau` 运行在全局单实例 worker 线程（单次回调预算 **2,000ms**），作为 `Source Task` 唯一写者持有运行期内存快照 `proj.src_map`，并独占执行纪元门控周期扫描与无标题 `Agent Session Link` 自愈。
-- **同 VM 内存直连与路由边界**：看板 Block（`board.main`）运行在同一 Host VM 内，经 `host.luau` 注入的同 VM 端口直读 `sync_host` 快照并触发单卡/批量写回与删卡，不落盘任务索引缓存，也不经 Window VM 绕环；`tern-board://board` 仅转发需调用 `WindowCx` 的交互命令（启动/跳转 `Agent Session`、新建 Worktree、完成任务、同步/建卡弹窗与 Toast）。
+- **同 VM 内存直连与路由边界**：看板 Block（`mdboard.main`）运行在同一 Host VM 内，经 `host.luau` 注入的同 VM 端口直读 `sync_host` 快照并触发单卡/批量写回与删卡，不落盘任务索引缓存，也不经 Window VM 绕环；`tern-mdboard://board` 仅转发需调用 `WindowCx` 的交互命令（启动/跳转 `Agent Session`、新建 Worktree、完成任务、同步/建卡弹窗与 Toast）。
 - **Window VM 轻量摘要**：`window.luau` 与 `lib/adapter/sync_client.luau` 运行在 **50ms** UI 线程，仅消费 `KV_SYNC_STATE` 发布的紧凑 `SyncProjectSummary`（`linked_sessions`、`card_lanes`、`auto_start_cards`、单调 `rev`），以 0-parse O(1) 刷新状态栏、Tab 颜色与存活 `Agent Pane`。
 - **分片引导与 50ms UI 预算**：Tern 对 Window VM 单次回调施加 50ms 执行预算（chrome 格式化器 4ms）。[window.luau](window.luau) 按 10ms 时间片与 1ms 定时器分批加载模块，iOS 宿主直接早退；加载超 20 秒转入阻塞态并弹出告警，加载期间的 `process_exit` 事件先缓存，待就绪后补发。
 
@@ -92,7 +92,7 @@ Markdown 源文档的扫描与直写由 Host 侧 `sync_host` 驱动，遵循单�
 
 - **Channel 1（即时直写通道）**：响应看板同 VM 直调或 Window 命令 RPC 的单卡/批量修改、原子完成收口（`complete_card`：`🔁` 续建 + `🏁 keep/delete`）、建卡与删卡；写前先校验跨文件 `proj.duplicate_keys` 并重读目标源笔记做同文件重复 `Task ID` 扫描（`find_task_in_content_by_id`），离散属性在磁盘最新任务行上无损合并，标题/备注经 `expected_clean_title` / `expected_notes` 字段级 CAS 校验防覆盖外部并发编辑；每次写盘递增项目 `epoch` 并即时刷新内存快照、触发同 VM 看板重绘与 `KV_SYNC_STATE` 发布。
 - **Channel 2（全量扫描通道）**：在 2000ms Host Worker 预算下按 120ms 时间片与 16ms 让步遍历 `scan_paths ∪ { inbox_path }`（上限 2000 文件，4000 目录，1000 条有效任务），为无 ID 源任务单调回填 `🆔 <n>`；启动时冻结 `epoch`，若提交前 `epoch` 变更则丢弃本轮整表覆盖并排队重启扫描。
-- **配置门禁**：`.tern/board.json` 必填合法 `.md` 文件路径 `sync.inbox_path`，`sync.scan_paths` 可选（留空时默认仅扫描 `inbox_path`）；`scan_paths` 与 `inbox_path` 均不可用时拦截扫描并锁定在配置浮层，仅缺失 `inbox_path` 时允许只读浏览并拦截新建任务（写前校验父目录存在性，绝不跨级建目录）。
+- **配置门禁**：`.tern/mdboard.json` 必填合法 `.md` 文件路径 `sync.inbox_path`，`sync.scan_paths` 可选（留空时默认仅扫描 `inbox_path`）；`scan_paths` 与 `inbox_path` 均不可用时拦截扫描并锁定在配置浮层，仅缺失 `inbox_path` 时允许只读浏览并拦截新建任务（写前校验父目录存在性，绝不跨级建目录）。
 
 ### 会话捕获与跨重载恢复
 

@@ -524,7 +524,7 @@ local function has_active_pane_session(
 	return type(sid) == "string" and sid ~= ""
 end
 
--- 命令面板 `available` 谓词：未关联任务命令（如 `Board: 关联任务`）仅在匹配已注册看板、
+-- 命令面板 `available` 谓词：未关联任务命令（如 `MD Board: 关联任务`）仅在匹配已注册看板、
 -- 已有落盘活跃会话且未关联任务的本地 omp Agent 窗格出现；与底部状态栏共享同一纯内存判定（< 4ms）。
 function status.is_unlinked_agent_pane_command_available<P>(
 	pane: PaneLike?,
@@ -608,7 +608,7 @@ local function format_agent_pane_segments<P>(
 end
 
 -- 纯内存状态栏格式化（< 4ms 预算）：
--- 聚焦看板 Block（`board.main`）时不渲染底部状态栏段（操作按钮与进度提示均在看板内部）；
+-- 聚焦看板 Block（`mdboard.main`）时不渲染底部状态栏段（操作按钮与进度提示均在看板内部）；
 -- 聚焦匹配看板的本地 omp Agent Pane 时输出任务联动按钮。
 function status.format_status_segments<P>(
 	pane: PaneLike,

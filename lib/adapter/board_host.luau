@@ -1,5 +1,5 @@
 --!strict
--- Layer 4: Host 侧原生 `[[blocks]]` 看板（`board.main`）块控制器与表驱动事件分发。
+-- Layer 4: Host 侧原生 `[[blocks]]` 看板（`mdboard.main`）块控制器与表驱动事件分发。
 -- 仅在 `host.luau`（Layer 0）调用 `tern.block.define(...)`；本模块顶层不触发宿主注册，确保 Window VM 安全加载。
 
 local const = require("../domain/const")

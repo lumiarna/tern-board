@@ -1,5 +1,5 @@
 --!strict
--- Layer 2: `.tern/board.json` 配置加载、Task-Board 通配符/层级标签匹配、Worktree 目录归属匹配与 Tern Session 规划。
+-- Layer 2: `.tern/mdboard.json` 配置加载、Task-Board 通配符/层级标签匹配、Worktree 目录归属匹配与 Tern Session 规划。
 
 local const = require("./const")
 local path_util = require("./path_util")
@@ -425,7 +425,7 @@ export type AutoInitResult = {
 	error: string?,
 }
 
--- 核心不变量 1：仅检查 `<cwd>/.tern/board.json`，绝不向父目录回溯。
+-- 核心不变量 1：仅检查 `<cwd>/.tern/mdboard.json`，绝不向父目录回溯。
 function config.find_project_root(start_path: string, fs_exists: (string) -> boolean): string?
 	if start_path == "" then
 		return nil
@@ -639,7 +639,7 @@ local function make_auto_init_result(
 	}
 end
 
--- 核心不变量 1：仅检查 `<start_dir>/.tern/board.json` 是否存在（绝不回溯父目录，也不自动生成空 `{}` 或 `TASKS.md`）。
+-- 核心不变量 1：仅检查 `<start_dir>/.tern/mdboard.json` 是否存在（绝不回溯父目录，也不自动生成空 `{}` 或 `TASKS.md`）。
 function config.ensure_project_initialized(
 	start_dir: string,
 	home: string,

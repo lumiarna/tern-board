@@ -1,5 +1,5 @@
 --!strict
--- Layer 3: `Board: Complete task`、多分支串行 `wt merge` 检查点落盘与跨 Reload 续跑（遵循 SM06）。
+-- Layer 3: `MD Board: Complete task`、多分支串行 `wt merge` 检查点落盘与跨 Reload 续跑（遵循 SM06）。
 
 local cmd_ports = require("./cmd_ports")
 local cmd_session = require("./cmd_session")

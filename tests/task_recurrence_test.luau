@@ -1154,7 +1154,7 @@ end)
 test("sync_host and sync_client propagate complete_card RPC and auto_start_time hints", function()
 	local note_path = "/mock/rpc/notes/Inbox.md"
 	local files: { [string]: string } = {
-		["/mock/rpc/.tern/board.json"] = '{"name":"RpcDemo","sync":{"scan_paths":["notes"],"inbox_path":"notes/Inbox.md"}}',
+		["/mock/rpc/.tern/mdboard.json"] = '{"name":"RpcDemo","sync":{"scan_paths":["notes"],"inbox_path":"notes/Inbox.md"}}',
 		[note_path] = "- [ ] 定时核对 ⚡ 09:30 🔁 every day when done ⏳ 2026-12-25 🏁 delete 🆔 R1\n    检查项\n",
 	}
 	local kv: { [string]: any } = {}

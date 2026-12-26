@@ -84,7 +84,7 @@ local function make_temp_project(
 			cfg_tbl[k] = v
 		end
 	end
-	tern.fs.write(root .. "/.tern/board.json", tern.json.encode(cfg_tbl, true))
+	tern.fs.write(root .. "/.tern/mdboard.json", tern.json.encode(cfg_tbl, true))
 
 	local src_path = root .. "/" .. rel
 	tern.fs.write(src_path, source_content)

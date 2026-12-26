@@ -128,7 +128,7 @@ shim.kv = {
 	end,
 }
 
-shim.plugin = { data = "/tmp/tern-board-lune-data" }
+shim.plugin = { data = "/tmp/tern-mdboard-lune-data" }
 pcall(fs.writeDir, shim.plugin.data)
 
 shim.runtime = { os = process.os }

@@ -1,10 +1,10 @@
 --!strict
--- Layer 4 合并后 `open` 命令（`Board: 打开看板`）单元测试：
+-- Layer 4 合并后 `open` 命令（`MD Board: 打开看板`）单元测试：
 -- 1. 已配置项目：当前 session 无看板 -> 打开 `board.main` Block（`how = "tab"`）并触发扫描；
 -- 2. 已配置项目：当前 session 已有同项目看板 -> `layout:focus(existing)` 不重复打开，按需触发扫描；
 -- 3. 仅其他 session 打开了看板 -> 不跨 session 复用，在当前 session 新开 `board.main` Tab；
--- 4. 未配置 `.tern/board.json`：依然打开 `board.main` 呈现配置指引空态，绝不自动生成 `{}\n` 或 `TASKS.md`，不触发扫描；
--- 5. 已存在 `.tern/board.json` 但缺少 `sync.scan_paths` 或 `sync.inbox_path`：
+-- 4. 未配置 `.tern/mdboard.json`：依然打开 `board.main` 呈现配置指引空态，绝不自动生成 `{}\n` 或 `TASKS.md`，不触发扫描；
+-- 5. 已存在 `.tern/mdboard.json` 但缺少 `sync.scan_paths` 或 `sync.inbox_path`：
 --    - 缺少 `scan_paths` 时打开看板但不触发扫描，不创建 `TASKS.md`；
 --    - 仅缺少 `inbox_path`（`scan_paths` 有效）时打开看板并允许只读扫描，不创建 `TASKS.md`。
 
@@ -241,7 +241,7 @@ test("open ignores board.main in another session and opens a new tab in current 
 	pcall(tern.fs.remove, root)
 end)
 
-test("open without .tern/board.json opens config guidance empty state and never creates board.json or TASKS.md", function()
+test("open without .tern/mdboard.json opens config guidance empty state and never creates board.json or TASKS.md", function()
 	local root = make_temp_dir("unconfigured")
 	local scan_calls = 0
 	local register_calls = 0
@@ -274,19 +274,19 @@ test("open without .tern/board.json opens config guidance empty state and never 
 	equal(#calls.blocks, 1, "still opens board.main block for config guidance")
 	equal(calls.blocks[1].kind, const.BOARD_BLOCK_KIND, "opens board.main block")
 	equal(calls.blocks[1].args[1], path_util.normalize(root), "passes start_dir root")
-	equal(register_calls, 0, "does not attempt register when .tern/board.json is absent")
+	equal(register_calls, 0, "does not attempt register when .tern/mdboard.json is absent")
 	equal(scan_calls, 0, "does not trigger scan when unconfigured")
-	equal(tern.fs.exists(root .. "/.tern/board.json"), false, "never auto-creates .tern/board.json")
+	equal(tern.fs.exists(root .. "/.tern/mdboard.json"), false, "never auto-creates .tern/mdboard.json")
 	equal(tern.fs.exists(root .. "/TASKS.md"), false, "never auto-creates TASKS.md")
 
 	pcall(tern.fs.remove, root)
 end)
 
-test("open with incomplete .tern/board.json (missing scan_paths or inbox_path) opens guidance and respects can_scan gate", function()
-	-- Case 1a: .tern/board.json 仅有 inbox_path（无 scan_paths）-> 允许扫描 inbox_path、不自动生成 TASKS.md
+test("open with incomplete .tern/mdboard.json (missing scan_paths or inbox_path) opens guidance and respects can_scan gate", function()
+	-- Case 1a: .tern/mdboard.json 仅有 inbox_path（无 scan_paths）-> 允许扫描 inbox_path、不自动生成 TASKS.md
 	local root_inbox_only = make_temp_dir("inbox-only")
 	tern.fs.mkdir(root_inbox_only .. "/.tern")
-	tern.fs.write(root_inbox_only .. "/.tern/board.json", '{"sync":{"inbox_path":"notes/Inbox.md"}}\n')
+	tern.fs.write(root_inbox_only .. "/.tern/mdboard.json", '{"sync":{"inbox_path":"notes/Inbox.md"}}\n')
 
 	local cfg_inbox_only = config.load_config(root_inbox_only, "/tmp", tern.fs.read, tern.json.decode)
 	assert(cfg_inbox_only ~= nil, "load_config returns valid BoardConfig for inbox_path-only")
@@ -319,10 +319,10 @@ test("open with incomplete .tern/board.json (missing scan_paths or inbox_path) o
 	equal(tern.fs.exists(root_inbox_only .. "/TASKS.md"), false, "does not create TASKS.md")
 	pcall(tern.fs.remove, root_inbox_only)
 
-	-- Case 1b: .tern/board.json 既无 scan_paths 也无 inbox_path -> 打开看板、跳过扫描、不生成 TASKS.md
+	-- Case 1b: .tern/mdboard.json 既无 scan_paths 也无 inbox_path -> 打开看板、跳过扫描、不生成 TASKS.md
 	local root_no_scan = make_temp_dir("missing-scan")
 	tern.fs.mkdir(root_no_scan .. "/.tern")
-	tern.fs.write(root_no_scan .. "/.tern/board.json", '{"sync":{}}\n')
+	tern.fs.write(root_no_scan .. "/.tern/mdboard.json", '{"sync":{}}\n')
 
 	local cfg_no_scan = config.load_config(root_no_scan, "/tmp", tern.fs.read, tern.json.decode)
 	assert(cfg_no_scan ~= nil, "load_config returns BoardConfig with error metadata")
@@ -354,10 +354,10 @@ test("open with incomplete .tern/board.json (missing scan_paths or inbox_path) o
 	equal(scan_calls_1, 0, "skips scan when can_scan is false")
 	equal(tern.fs.exists(root_no_scan .. "/TASKS.md"), false, "does not create TASKS.md")
 
-	-- Case 2: .tern/board.json 仅有 scan_paths 但缺少 inbox_path -> 打开看板并允许只读扫描，不生成 TASKS.md
+	-- Case 2: .tern/mdboard.json 仅有 scan_paths 但缺少 inbox_path -> 打开看板并允许只读扫描，不生成 TASKS.md
 	local root_no_inbox = make_temp_dir("missing-inbox")
 	tern.fs.mkdir(root_no_inbox .. "/.tern")
-	tern.fs.write(root_no_inbox .. "/.tern/board.json", '{"sync":{"scan_paths":["notes/"]}}\n')
+	tern.fs.write(root_no_inbox .. "/.tern/mdboard.json", '{"sync":{"scan_paths":["notes/"]}}\n')
 
 	local cfg_no_inbox = config.load_config(root_no_inbox, "/tmp", tern.fs.read, tern.json.decode)
 	assert(cfg_no_inbox ~= nil, "load_config returns BoardConfig when inbox_path missing")

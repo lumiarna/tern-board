@@ -1,5 +1,5 @@
 --!strict
--- Layer 4 (Host-only): 项目配置浮层（`.tern/board.json` 可视化编辑）纯视图渲染器（零 `tern.*` 耦合，可离线单测）。
+-- Layer 4 (Host-only): 项目配置浮层（`.tern/mdboard.json` 可视化编辑）纯视图渲染器（零 `tern.*` 耦合，可离线单测）。
 
 local config_form = require("../domain/config_form")
 local board_cards = require("./board_cards")
@@ -429,7 +429,7 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 
 	if state.status == "corrupt" then
 		local corrupt_nodes: { any } = {
-			ui.text({ ui.span("⚠ 现有 .tern/board.json 存在 JSON 语法错误，已阻止自动覆盖", "error") }),
+			ui.text({ ui.span("⚠ 现有 .tern/mdboard.json 存在 JSON 语法错误，已阻止自动覆盖", "error") }),
 		}
 		if state.parse_error ~= nil and state.parse_error ~= "" then
 			table.insert(corrupt_nodes, ui.text({ ui.span("解析错误：" .. state.parse_error, "muted") }))
@@ -559,7 +559,7 @@ function M.build_overlay(ui: any, state: ConfigEditorUiState, cols: number): any
 			body_nodes,
 			with_props(
 				ui.row({
-					ui.text({ ui.span("将覆盖损坏的原 .tern/board.json 文件，确认重建？", "error") }),
+					ui.text({ ui.span("将覆盖损坏的原 .tern/mdboard.json 文件，确认重建？", "error") }),
 					ui.button("取消", {
 						key = "cfg-overwrite-cancel",
 						size = "md",

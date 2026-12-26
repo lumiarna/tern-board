@@ -159,7 +159,7 @@ local function normalize_data_root(data_root: string?): string
 	if data_root and data_root ~= "" then
 		return path_util.normalize(data_root)
 	end
-	return ".tern-board-data"
+	return ".tern-mdboard-data"
 end
 
 function path_util.parent_dir(path: string): string?
@@ -279,7 +279,7 @@ function path_util.compute_pid(root: string): string
 	return base .. "-" .. path_util.djb2_hex(norm)
 end
 
--- 核心不变量 1：仅定位 `<cwd>/.tern/board.json`，绝不向父目录回溯。
+-- 核心不变量 1：仅定位 `<cwd>/.tern/mdboard.json`，绝不向父目录回溯。
 function path_util.config_in_cwd(cwd: string): string
 	return join_under_root(cwd, const.CONFIG_REL_PATH)
 end

@@ -1,9 +1,9 @@
 --!strict
 -- Layer 4: Window 侧看板桥接器（`lib/adapter/board_bridge.luau`）。
 -- 职责收窄为仅处理依赖 Window 终端上下文的操作：
--- 1. `Board: 打开看板` 标签页聚焦/创建与定向命令推送（`select_card` / `open_editor`）；
+-- 1. `MD Board: 打开看板` 标签页聚焦/创建与定向命令推送（`select_card` / `open_editor`）；
 -- 2. 实时 Agent 窗格状态发布到 `tern.kv`；
--- 3. `tern-board://board?...` 动作路由（`toast`、`sync`、`add-task`、`pick-session-link`、`open-session`、`start-session`、`start-worktree`、`complete-task`）。
+-- 3. `tern-mdboard://board?...` 动作路由（`toast`、`sync`、`add-task`、`pick-session-link`、`open-session`、`start-session`、`start-worktree`、`complete-task`）。
 -- 纯卡片数据写回（标题/泳道/优先级/日期/标签/备注/AI 批量/删卡）已在同 Host VM 内由看板 Block 直调 `sync_host`，不经 Window 绕环。
 
 local cmd_ports = require("../app/cmd_ports")
@@ -314,7 +314,7 @@ function board_bridge.open_board_in_tab(
 end
 
 -- ============================================================================
--- 4. `tern-board://board?...` 动作路由分发（仅 Window 侧终端交互动作）
+-- 4. `tern-mdboard://board?...` 动作路由分发（仅 Window 侧终端交互动作）
 -- ============================================================================
 
 local function resolve_project_for_params(params: { [string]: string }): state.ProjectState?
@@ -443,7 +443,7 @@ function board_bridge.handle_link(link: LinkRequest, cx: WindowCx): RouteDecisio
 		if op == "sync" and type(params.root) == "string" and params.root ~= "" then
 			cx:toast(
 				"error",
-				"未找到 .tern/board.json",
+				"未找到 .tern/mdboard.json",
 				"请在 " .. path_util.config_in_cwd(params.root) .. " 中配置 sync.inbox_path（可选 sync.scan_paths）。"
 			)
 		else

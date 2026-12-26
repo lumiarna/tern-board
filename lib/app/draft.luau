@@ -62,7 +62,7 @@ local function resolve_agent_sessions<C>(custom: AgentSessionPort<C>?): AgentSes
 	if default_agent_sessions ~= nil then
 		return default_agent_sessions :: AgentSessionPort<C>
 	end
-	error("tern-board: draft agent_sessions port is not installed; pass deps.agent_sessions or call draft.set_default_agent_sessions(...)", 3)
+	error("tern-mdboard: draft agent_sessions port is not installed; pass deps.agent_sessions or call draft.set_default_agent_sessions(...)", 3)
 end
 
 -- 固定宽度的 omp UTC 毫秒时间戳文件名前缀（字典序与时间序严格一致）
@@ -415,7 +415,7 @@ end
 
 function draft.new_manager<P, C>(deps: ManagerDeps<P, C>): DraftManager<P, C>
 	local host = deps.host
-	assert(host ~= nil, "tern-board: draft.new_manager requires deps.host (DraftHostPort)")
+	assert(host ~= nil, "tern-mdboard: draft.new_manager requires deps.host (DraftHostPort)")
 	local session_port = resolve_agent_sessions(deps.agent_sessions)
 	local entries_by_pane: { [number]: DraftEntry<P> } = {}
 	local claimed_files: { [string]: boolean } = {}

@@ -3,14 +3,14 @@
 
 local const = {}
 
-const.PLUGIN_ID = "board"
+const.PLUGIN_ID = "mdboard"
 const.CMD_PREFIX = "plugin." .. const.PLUGIN_ID .. "."
-const.CONFIG_REL_PATH = ".tern/board.json"
+const.CONFIG_REL_PATH = ".tern/mdboard.json"
 const.KV_WT_PENDING_MERGES = "wt_pending_merges"
 const.KV_PENDING_DRAFTS = "pending_drafts"
 const.BOARD_BLOCK_ID = "main"
 const.BOARD_BLOCK_KIND = const.PLUGIN_ID .. "." .. const.BOARD_BLOCK_ID
-const.BOARD_LINK_PREFIX = "tern-board://board?"
+const.BOARD_LINK_PREFIX = "tern-mdboard://board?"
 const.BOARD_CMD_KIND = "board"
 const.BOARD_AUTOSAVE_MS = 500
 const.KV_BOARD_AGENT_STATE = "board_agent_state"

@@ -884,7 +884,7 @@ function M.merge_cards_direct(
 	return fn(st.pid, st.project_root, source_id_key, target_id_key)
 end
 
--- 按需收集当前项目全部候选标签（`.tern/board.json` 配置标签 ∪ 当前内存任务标签）。
+-- 按需收集当前项目全部候选标签（`.tern/mdboard.json` 配置标签 ∪ 当前内存任务标签）。
 function M.collect_available_tags(st: BlockState): { string }
 	local out: { string } = {}
 	local cfg_path = path_util.config_in_cwd(st.project_root)

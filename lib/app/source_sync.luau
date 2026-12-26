@@ -1135,7 +1135,7 @@ function source_sync.create_card(
 	local inbox_path = cb.inbox_path
 	if inbox_path == nil or inbox_path == "" or proj.cfg.inbox_path_error ~= nil then
 		return false,
-			proj.cfg.inbox_path_error or "未配置合法 sync.inbox_path：请在 .tern/board.json 中设置 sync.inbox_path",
+			proj.cfg.inbox_path_error or "未配置合法 sync.inbox_path：请在 .tern/mdboard.json 中设置 sync.inbox_path",
 			nil,
 			false
 	end
