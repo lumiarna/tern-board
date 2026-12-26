@@ -673,6 +673,9 @@ html.tabs-v body .tn-vt .nav-row:has(:is(.tn-dk-c, .tn-face)[data-st]) > .tn-tc 
 	pointer-events: none;
 	user-select: none;
 }
+.sf-main[data-surface="plugin.board.main"] [data-role="board.drag-slot"].sf-dragging > [data-role~="board.card"].sf-lifted {
+	opacity: 0.58;
+}
 
 .sf-main[data-surface="plugin.board.main"] [data-role~="board.agent-waiting"],
 .sf-main[data-surface="plugin.board.main"] [data-role~="board.agent-waiting"]:hover {
