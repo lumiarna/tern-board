@@ -4,15 +4,15 @@
   <title id="title">tern-board 任务闭环：从 Markdown 排期到 Worktree 自动收口</title>
   <desc id="desc">主链路四个阶段依次为：记录排期（Backlog/Ready，头插收件箱与三视图排期）、拉起会话（Doing，新建会话粘贴草稿、写回会话链接、闪电标记自动派发）、隔离开发（Worktree 独立分支目录、会话中途迁入、模型覆盖与状态色实时可见）、一键收口（点击 Done 后合并清理分支、关闭会话窗格、写回完成标记并执行周期续建；Done 不可直接拖入）。底部回流箭头表示周期任务完成后原地续建下一期，任务始终保存在源 Markdown 文件中。</desc>
 
-  <rect width="1200" height="560" rx="20" fill="#0d1117" stroke="#2d333f" stroke-width="1.5"/>
+  <rect width="1200" height="560" rx="20" fill="#F7F7F7" stroke="#DCDCDC" stroke-width="1.5"/>
 
   <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif">
-    <text x="56" y="66" font-size="32" font-weight="700" fill="#f0f3f8">一条 Markdown 任务的闭环生命周期</text>
-    <text x="56" y="100" font-size="18" fill="#8b949e">何时开工与收口由人决定（Done 不可直接拖入）；合并清理、周期续建与源文件写回自动完成。</text>
+    <text x="56" y="66" font-size="32" font-weight="700" fill="#1F2328">一条 Markdown 任务的闭环生命周期</text>
+    <text x="56" y="100" font-size="18" fill="#5F5F5F">何时开工与收口由人决定（Done 不可直接拖入）；合并清理、周期续建与源文件写回自动完成。</text>
   </g>
 
   <!-- 阶段间箭头 -->
-  <g fill="#60a5fa" stroke="#60a5fa" stroke-width="2">
+  <g fill="#007173" stroke="#007173" stroke-width="2">
     <line x1="310" y1="288" x2="320" y2="288"/><path d="M320 282 L330 288 L320 294 Z" stroke="none"/>
     <line x1="590" y1="288" x2="600" y2="288"/><path d="M600 282 L610 288 L600 294 Z" stroke="none"/>
     <line x1="870" y1="288" x2="880" y2="288"/><path d="M880 282 L890 288 L880 294 Z" stroke="none"/>
@@ -20,15 +20,15 @@
 
   <!-- 01 记录排期 -->
   <g id="stage-1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
-    <rect x="56" y="130" width="248" height="310" rx="12" fill="#161b22" stroke="#2d333f" stroke-width="1.5"/>
-    <text x="76" y="164" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="700" fill="#8b949e">01</text>
-    <text x="284" y="164" text-anchor="end" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" fill="#8b949e">Backlog</text>
-    <text x="76" y="206" font-size="24" font-weight="700" fill="#f0f3f8">记录排期</text>
+    <rect x="56" y="130" width="248" height="310" rx="12" fill="#FFFFFF" stroke="#E4E4E4" stroke-width="1.5"/>
+    <text x="76" y="164" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="700" fill="#5F5F5F">01</text>
+    <text x="284" y="164" text-anchor="end" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" fill="#5F5F5F">Backlog</text>
+    <text x="76" y="206" font-size="24" font-weight="700" fill="#1F2328">记录排期</text>
 
-    <rect x="76" y="224" width="208" height="38" rx="6" fill="#0d1117"/>
-    <text x="180" y="250" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="17" fill="#c9d1d9">- [ ] 任务 #app</text>
+    <rect x="76" y="224" width="208" height="38" rx="6" fill="#F3F3F3"/>
+    <text x="180" y="250" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="17" fill="#3B3B3B">- [ ] 任务 #app</text>
 
-    <g font-size="20" fill="#c9d1d9">
+    <g font-size="20" fill="#3B3B3B">
       <text x="76" y="300">头插写入收件箱</text>
       <text x="76" y="338">三视图瀑布流排期</text>
       <text x="76" y="376">拖拽改期与合并</text>
@@ -38,15 +38,15 @@
 
   <!-- 02 拉起会话 -->
   <g id="stage-2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
-    <rect x="336" y="130" width="248" height="310" rx="12" fill="#161b22" stroke="#2d333f" stroke-width="1.5"/>
-    <text x="356" y="164" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="700" fill="#60a5fa">02</text>
-    <text x="564" y="164" text-anchor="end" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" fill="#60a5fa">Doing</text>
-    <text x="356" y="206" font-size="24" font-weight="700" fill="#f0f3f8">拉起会话</text>
+    <rect x="336" y="130" width="248" height="310" rx="12" fill="#FFFFFF" stroke="#E4E4E4" stroke-width="1.5"/>
+    <text x="356" y="164" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="700" fill="#007173">02</text>
+    <text x="564" y="164" text-anchor="end" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" fill="#007173">Doing</text>
+    <text x="356" y="206" font-size="24" font-weight="700" fill="#1F2328">拉起会话</text>
 
-    <rect x="356" y="224" width="208" height="38" rx="6" fill="#0d1117"/>
-    <text x="460" y="250" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="17" fill="#60a5fa">omp Agent Pane</text>
+    <rect x="356" y="224" width="208" height="38" rx="6" fill="#F3F3F3"/>
+    <text x="460" y="250" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="17" fill="#007173">omp Agent Pane</text>
 
-    <g font-size="20" fill="#c9d1d9">
+    <g font-size="20" fill="#3B3B3B">
       <text x="356" y="300">「新建会话」开工</text>
       <text x="356" y="338">自动粘贴任务草稿</text>
       <text x="356" y="376">💬 写回会话 UUID</text>
@@ -56,15 +56,15 @@
 
   <!-- 03 隔离开发 -->
   <g id="stage-3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
-    <rect x="616" y="130" width="248" height="310" rx="12" fill="#161b22" stroke="#2d333f" stroke-width="1.5"/>
-    <text x="636" y="164" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="700" fill="#8b949e">03</text>
-    <text x="844" y="164" text-anchor="end" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" fill="#8b949e">Worktree</text>
-    <text x="636" y="206" font-size="24" font-weight="700" fill="#f0f3f8">隔离开发</text>
+    <rect x="616" y="130" width="248" height="310" rx="12" fill="#FFFFFF" stroke="#E4E4E4" stroke-width="1.5"/>
+    <text x="636" y="164" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="700" fill="#5F5F5F">03</text>
+    <text x="844" y="164" text-anchor="end" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" fill="#5F5F5F">Worktree</text>
+    <text x="636" y="206" font-size="24" font-weight="700" fill="#1F2328">隔离开发</text>
 
-    <rect x="636" y="224" width="208" height="38" rx="6" fill="#0d1117"/>
-    <text x="740" y="250" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="17" fill="#4ade80">🌿 feat/login</text>
+    <rect x="636" y="224" width="208" height="38" rx="6" fill="#F3F3F3"/>
+    <text x="740" y="250" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="17" fill="#2F7A3D">🌿 feat/login</text>
 
-    <g font-size="20" fill="#c9d1d9">
+    <g font-size="20" fill="#3B3B3B">
       <text x="636" y="300">独立分支与目录</text>
       <text x="636" y="338">会话可中途迁入</text>
       <text x="636" y="376">🤖 指定模型路由</text>
@@ -74,16 +74,16 @@
 
   <!-- 04 一键收口 -->
   <g id="stage-4" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif">
-    <rect x="896" y="130" width="248" height="310" rx="12" fill="#161b22" stroke="#16a34a" stroke-width="1.5"/>
-    <text x="916" y="164" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="700" fill="#4ade80">04</text>
-    <text x="1124" y="164" text-anchor="end" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" fill="#4ade80">Done</text>
-    <text x="916" y="206" font-size="24" font-weight="700" fill="#f0f3f8">一键收口</text>
+    <rect x="896" y="130" width="248" height="310" rx="12" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.5"/>
+    <text x="916" y="164" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" font-weight="700" fill="#2F7A3D">04</text>
+    <text x="1124" y="164" text-anchor="end" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="16" fill="#2F7A3D">Done</text>
+    <text x="916" y="206" font-size="24" font-weight="700" fill="#1F2328">一键收口</text>
 
-    <rect x="916" y="224" width="208" height="38" rx="6" fill="#0d1117"/>
-    <text x="1020" y="250" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="17" fill="#4ade80">- [x] 任务</text>
+    <rect x="916" y="224" width="208" height="38" rx="6" fill="#F3F3F3"/>
+    <text x="1020" y="250" text-anchor="middle" font-family="ui-monospace, 'SFMono-Regular', Menlo, monospace" font-size="17" fill="#2F7A3D">- [x] 任务</text>
 
-    <g font-size="20" fill="#c9d1d9">
-      <text x="916" y="300" font-weight="600" fill="#4ade80">点击 ✓ Done</text>
+    <g font-size="20" fill="#3B3B3B">
+      <text x="916" y="300" font-weight="600" fill="#2F7A3D">点击 ✓ Done</text>
       <text x="916" y="338">合并并清理分支</text>
       <text x="916" y="376">关闭存活会话窗格</text>
       <text x="916" y="414">🔁 周期续建与清理</text>
@@ -93,12 +93,12 @@
   <!-- 底部闭环回流线 -->
   <g id="recurrence-loop">
     <path d="M1020 440 L1020 500 L180 500 L180 448"
-          fill="none" stroke="#2563eb" stroke-width="2.5"/>
-    <path d="M174 449 L186 449 L180 439 Z" fill="#2563eb"/>
+          fill="none" stroke="#007173" stroke-width="2.5"/>
+    <path d="M174 449 L186 449 L180 439 Z" fill="#007173"/>
 
-    <rect x="350" y="481" width="500" height="38" rx="19" fill="#161b22" stroke="#2563eb" stroke-width="1.5"/>
+    <rect x="350" y="481" width="500" height="38" rx="19" fill="#FFFFFF" stroke="#007173" stroke-width="1.5"/>
     <text x="600" y="506" text-anchor="middle"
           font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif"
-          font-size="18" font-weight="500" fill="#60a5fa">🔁 完成收口即原地续建下一期 · 任务始终落在源文件</text>
+          font-size="18" font-weight="500" fill="#007173">🔁 完成收口即原地续建下一期 · 任务始终落在源文件</text>
   </g>
 </svg>
