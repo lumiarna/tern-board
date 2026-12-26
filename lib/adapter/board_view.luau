@@ -2182,7 +2182,7 @@ local function build_task_editor_overlay(
 	-- 7. 自动启动（`⚡ [HH:MM]`，开关 + 开启态可选 24 小时制触发时刻输入框）
 	local auto_on = (ed.auto_start == true)
 	local auto_row_items: { any } = {
-		ui.button("自动启动", {
+		ui.button(if auto_on then "已开启" else "未开启", {
 			key = "editor-toggle-auto-start",
 			icon = "bolt",
 			size = "sm",
@@ -2219,7 +2219,7 @@ local function build_task_editor_overlay(
 		end
 	end
 	local auto_start_nodes: { any } = {
-		with_props(ui.row(auto_row_items), { key = "editor-auto-start-row", role = "board.ed-wrap-row" }),
+		with_props(ui.row(auto_row_items), { key = "editor-auto-start-row", role = "board.ed-wrap-row board.ed-auto-start-row" }),
 	}
 	if ed.auto_start_time_error and ed.auto_start_time_error ~= "" then
 		table.insert(
