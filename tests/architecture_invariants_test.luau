@@ -1832,4 +1832,42 @@ test("SM07: ghost pane in pane_registry is evicted and open_session_for_card spa
 	assert(ok_sm07, tostring(sm07_err))
 end)
 
+test("plugin.toml 与 styles.css 的插件 ID / surface / 命令前缀选择器保持一致且零旧 ID 残留", function()
+	local manifest = tern.fs.read(REPO_ROOT .. "/plugin.toml")
+	assert(type(manifest) == "string" and manifest ~= "", "plugin.toml readable")
+	local manifest_id = manifest:match('\nid%s*=%s*"([^"]+)"')
+	equal(manifest_id, const.PLUGIN_ID, "plugin.toml id matches const.PLUGIN_ID")
+
+	local css = tern.fs.read(REPO_ROOT .. "/styles.css")
+	assert(type(css) == "string" and css ~= "", "styles.css readable")
+
+	local expected_surface = 'data-surface="plugin.' .. const.PLUGIN_ID .. "." .. const.BOARD_BLOCK_ID .. '"'
+	local expected_cmd_prefix = 'title^="' .. const.CMD_PREFIX .. '"'
+	assert(css:find(expected_surface, 1, true) ~= nil, "styles.css must contain " .. expected_surface)
+	assert(css:find(expected_cmd_prefix, 1, true) ~= nil, "styles.css must contain " .. expected_cmd_prefix)
+	assert(css:find("plugin.board.", 1, true) == nil, "styles.css must not contain stale plugin.board. selectors")
+
+	for found_surface in css:gmatch('data%-surface="(plugin%.[^"]+)"') do
+		equal(
+			found_surface,
+			"plugin." .. const.PLUGIN_ID .. "." .. const.BOARD_BLOCK_ID,
+			"every plugin data-surface selector in styles.css matches const.PLUGIN_ID/BOARD_BLOCK_ID"
+		)
+	end
+	for found_prefix in css:gmatch('title%^="(plugin%.[^"]+)"') do
+		equal(
+			found_prefix,
+			const.CMD_PREFIX,
+			"every plugin title^= selector in styles.css matches const.CMD_PREFIX"
+		)
+	end
+	for found_plugin in css:gmatch('data%-plugin="([^"]+)"') do
+		equal(
+			found_plugin,
+			const.PLUGIN_ID,
+			"every data-plugin selector in styles.css matches const.PLUGIN_ID"
+		)
+	end
+end)
+
 return cases
