@@ -2241,7 +2241,7 @@ local function build_task_editor_overlay(
 		with_props(ui.col(rec_stack_items), { key = "editor-recurrence-stack", role = "board.ed-recurrence-stack" }),
 	}
 
-	-- 6. 完成动作（`🏁`，Obsidian Tasks 标准 `无` / `keep` / `delete`；未知值原样保留并提示）
+	-- 6. 完成动作（`🏁`；仅展示 `无`（含默认 keep）与 `完成时删除`；未知值原样保留并提示）
 	local oc_raw = if type(ed.on_completion) == "string" then text.trim(ed.on_completion) else ""
 	local oc_lower = oc_raw:lower()
 	local oc_mode = if oc_raw == ""
@@ -2253,16 +2253,10 @@ local function build_task_editor_overlay(
 		ui.button("无", {
 			key = "editor-on-completion-none",
 			size = "sm",
-			on = (oc_mode == "none"),
+			on = (oc_mode == "none" or oc_mode == "keep"),
 			actions = { click = "editor-set-on-completion=none" },
 		}),
-		ui.button("keep", {
-			key = "editor-on-completion-keep",
-			size = "sm",
-			on = (oc_mode == "keep"),
-			actions = { click = "editor-set-on-completion=keep" },
-		}),
-		ui.button("delete", {
+		ui.button("完成时删除", {
 			key = "editor-on-completion-delete",
 			size = "sm",
 			on = (oc_mode == "delete"),
