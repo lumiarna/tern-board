@@ -200,7 +200,7 @@ end
 -- 每张卡片外包 `board.drag-wrap`（单子元素 `drag` 容器 + 默认隐藏的原位幽灵副本）：
 -- 1. 看板按确定性规则排序，彻底禁用同组内无意义的交换位置动画；
 -- 2. 使同组任意两张卡片归属不同 `drag` 容器，拖放到同组卡片 B 时直接命中其 `drop` 事件弹出合并确认；
--- 3. 拖拽期间由 CSS 隐藏 Tern 会在移入外部 drop 目标时塌缩的 `.sf-drag-slot`，改由同高半透明 `board.drag-ghost` 稳定占位，防止原位卡片消失引起布局抖动。
+-- 3. Tern 拖拽时 `.sf-lifted` 留在文档流内仅做 transform 平移（`board.drag-slot` 保持原高），CSS 隐藏 `.sf-drag-slot` 并将 `board.drag-ghost` 绝对定位（`inset: 0`）叠回原位，防止原位撑高或布局抖动。
 local function wrap_draggable_card(ui: any, card_id_key: string, drag_action: string, card_node: any): any
 	local drag_slot = ui.node("col", {
 		key = "dw-" .. card_id_key,

@@ -546,6 +546,7 @@ html.tabs-v body .tn-vt .nav-row:has(:is(.tn-dk-c, .tn-face)[data-st]) > .tn-tc 
    ============================================================================ */
 
 .sf-main[data-surface="plugin.board.main"] :is([data-role="board.drag-wrap"], [data-role="board.drag-slot"]) { width: 100%; min-width: 0; gap: 0; align-items: stretch; }
+.sf-main[data-surface="plugin.board.main"] [data-role="board.drag-wrap"] { position: relative; }
 .sf-main[data-surface="plugin.board.main"] [data-role="board.drag-slot"].sf-dragging > .sf-drag-slot { display: none !important; }
 .sf-main[data-surface="plugin.board.main"] [data-role~="board.drag-ghost"] { display: none; pointer-events: none; user-select: none; }
 .sf-main[data-surface="plugin.board.main"] :is([data-role~="board.cluster-card"], [data-role~="board.drop-list"], [data-role~="board.date-section"], [data-role~="board.card"]).sf-drop-at {
@@ -664,6 +665,8 @@ html.tabs-v body .tn-vt .nav-row:has(:is(.tn-dk-c, .tn-face)[data-st]) > .tn-tc 
 
 .sf-main[data-surface="plugin.board.main"] [data-role="board.drag-slot"].sf-dragging + [data-role~="board.drag-ghost"] {
 	display: flex;
+	position: absolute;
+	inset: 0;
 	opacity: 0.4;
 	border-style: dashed;
 	filter: saturate(0.5);
